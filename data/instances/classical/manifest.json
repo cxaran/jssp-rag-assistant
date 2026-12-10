@@ -1,0 +1,45 @@
+{
+  "families": {
+    "FT": {
+      "count": 3,
+      "instances": "ft06, ft10, ft20",
+      "origin": "Fisher & Thompson (1963)"
+    },
+    "LA": {
+      "count": 40,
+      "instances": "la01–la40",
+      "origin": "Lawrence (1984)"
+    },
+    "ABZ": {
+      "count": 5,
+      "instances": "abz5–abz9",
+      "origin": "Adams, Balas & Zawack (1988)"
+    },
+    "ORB": {
+      "count": 10,
+      "instances": "orb01–orb10",
+      "origin": "Applegate & Cook (1991)"
+    },
+    "SWV": {
+      "count": 20,
+      "instances": "swv01–swv20",
+      "origin": "Storer, Wu & Vaccari (1992)"
+    },
+    "YN": {
+      "count": 4,
+      "instances": "yn1–yn4",
+      "origin": "Yamada & Nakano (1992)"
+    },
+    "TA": {
+      "count": 80,
+      "instances": "ta01–ta80",
+      "origin": "Taillard (1993)"
+    },
+    "DMU": {
+      "count": 80,
+      "instances": "dmu01–dmu80",
+      "origin": "Demirkol, Mehta & Uzsoy (1998)"
+    }
+  },
+  "total_expected": 242
+}

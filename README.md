@@ -4,6 +4,8 @@ Asistente para configurar ejecuciones de KM-GA y consultar sus resultados en el 
 
 **Estado del proyecto.** Este repositorio documenta el diseño. El motor KM-GA y el prototipo de consulta documental Focus existen por separado. Su integración, el servidor MCP y la base de soluciones están pendientes.
 
+**Instancias disponibles.** El repositorio incluye [242 instancias clásicas de JSSP](data/instances/classical/README.md) para el RAG de entrada y los experimentos con KM-GA. El [catálogo](data/instances/classical/classical.json) permite localizar cada instancia por nombre y consultar sus dimensiones y valores de referencia.
+
 ## Objetivos
 
 **Objetivo general.** Integrar un modelo de lenguaje (LLM), recuperación de conocimiento y un algoritmo genético inicializado con K-Means (KM-GA) para generar, comparar y explicar horarios JSSP reproducibles.
