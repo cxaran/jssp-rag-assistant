@@ -1,0 +1,44 @@
+{
+  "name": "electron-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aplicación de escritorio Electron para el Asistente JSSP KM-GA",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^36.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "mx.residencias.jssp-kmga-assistant",
+    "productName": "JSSP KM-GA Assistant",
+    "directories": {
+      "output": "../release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "../gateway/dist/**/*",
+      "../packages/shared/dist/**/*",
+      "../web/dist/**/*",
+      "../samples/**/*",
+      "../data/instances/classical/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "include": "installer.nsh"
+    }
+  }
+}
