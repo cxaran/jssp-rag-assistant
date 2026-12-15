@@ -6,6 +6,37 @@ Aplicación de escritorio propuesta para resolver instancias del *Job Shop Sched
 
 **Instancias disponibles.** El repositorio incluye [242 instancias clásicas de JSSP](data/instances/classical/README.md) para el RAG de entrada y los experimentos con KM-GA. El [catálogo](data/instances/classical/classical.json) permite localizar cada instancia por nombre y consultar sus dimensiones y valores de referencia.
 
+## Prototipo ejecutable
+
+La rama incluye una primera aplicación web y de escritorio para conversar con Gemini, cargar instancias JSSP y preparar parámetros KM-GA. El chat conserva el contexto en memoria del navegador; el gateway es sin estado. Las instancias se leen desde `data/instances/classical/`, sin duplicar el catálogo.
+
+### Requisitos y ejecución
+
+- Node.js 20 o posterior y npm 10 o posterior.
+- Una clave `GEMINI_API_KEY` de [Google AI Studio](https://aistudio.google.com/app/apikey) para usar el chat.
+
+```powershell
+npm install
+Copy-Item .env.example .env
+```
+
+Edita `.env` y añade tu clave Gemini; no compartas ni subas ese archivo. Después, ejecuta:
+
+```powershell
+npm run dev
+```
+
+Abre `http://localhost:5173`. El gateway escucha en `http://127.0.0.1:3001`. Para verificar compilación y pruebas:
+
+```powershell
+npm run build
+npm test
+```
+
+También se puede abrir la aplicación de escritorio en desarrollo con `npm run dev:electron` y generar el instalador Windows con `npm run dist:win`.
+
+**Estado de integración:** El conector MCP está preparado, pero requiere el servidor KM-GA para ejecutar el optimizador. RAG permanece en modo *stub*; la aplicación todavía no guarda ni recupera el historial de soluciones.
+
 ## Objetivos
 
 **Objetivo general.** Integrar un modelo de lenguaje (LLM), recuperación de conocimiento y un algoritmo genético inicializado con K-Means (KM-GA) para generar, comparar y explicar horarios JSSP reproducibles.

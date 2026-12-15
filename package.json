@@ -1,0 +1,28 @@
+{
+  "name": "jssp-kmga-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Asistente conversacional LLM para configuración y consulta de instancias JSSP con KM-GA (Gateway Express + React/Vercel AI SDK + Electron + hooks MCP/RAG).",
+  "workspaces": [
+    "packages/shared",
+    "gateway",
+    "web",
+    "electron"
+  ],
+  "scripts": {
+    "dev": "concurrently -n GATEWAY,WEB -c cyan,magenta \"npm run dev -w gateway\" \"npm run dev -w web\"",
+    "dev:gateway": "npm run dev -w gateway",
+    "dev:web": "npm run dev -w web",
+    "dev:electron": "npm run build:shared && npm run build:gateway && npm run build:web && npm run start -w electron",
+    "build": "npm run build:shared && npm run build:gateway && npm run build:web",
+    "build:shared": "npm run build -w @jssp/shared",
+    "build:gateway": "npm run build -w gateway",
+    "build:web": "npm run build -w web",
+    "dist:win": "npm run build && npm run dist:win -w electron",
+    "test": "npm run test -w @jssp/shared && npm run test -w gateway"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  }
+}
