@@ -1,8 +1,8 @@
 # JSSP RAG Assistant
 
-Asistente para configurar ejecuciones de KM-GA y consultar sus resultados en el *Job Shop Scheduling Problem* (JSSP). Antes de la optimización, la generación aumentada por recuperación (RAG) permite preparar una corrida a partir de la instancia y de la experiencia disponible. Después, permite consultar los horarios obtenidos, explicar sus diferencias y recuperar esa experiencia en ejecuciones futuras.
+Aplicación de escritorio propuesta para resolver instancias del *Job Shop Scheduling Problem* (JSSP) y consultar los resultados en un chat web integrado en Electron. Desde el chat, el usuario puede seleccionar una instancia del catálogo o cargar un archivo, pedir que se ejecute KM-GA y consultar el horario obtenido. El backend actúa como *gateway* entre el chat, el proveedor de IA y el optimizador.
 
-**Estado del proyecto.** Este repositorio documenta el diseño. El motor KM-GA y el prototipo de consulta documental Focus existen por separado. Su integración, el servidor MCP y la base de soluciones están pendientes.
+**Estado del proyecto.** Este repositorio contiene el diseño y las instancias clásicas. El motor KM-GA y el prototipo de consulta documental Focus existen por separado. La aplicación Electron, el gateway, la conexión con el proveedor de IA, la integración MCP y la base de soluciones están pendientes.
 
 **Instancias disponibles.** El repositorio incluye [242 instancias clásicas de JSSP](data/instances/classical/README.md) para el RAG de entrada y los experimentos con KM-GA. El [catálogo](data/instances/classical/classical.json) permite localizar cada instancia por nombre y consultar sus dimensiones y valores de referencia.
 
@@ -11,36 +11,55 @@ Asistente para configurar ejecuciones de KM-GA y consultar sus resultados en el 
 **Objetivo general.** Integrar un modelo de lenguaje (LLM), recuperación de conocimiento y un algoritmo genético inicializado con K-Means (KM-GA) para generar, comparar y explicar horarios JSSP reproducibles.
 
 - Recuperar la instancia, las restricciones, las preferencias declaradas y configuraciones anteriores pertinentes para la solicitud del usuario.
+- Mantener en el chat el contexto de la instancia y de la corrida para que el usuario pueda hacer preguntas de seguimiento.
 - Ejecutar KM-GA a través del *Model Context Protocol* (MCP) y verificar la factibilidad del horario generado.
 - Conservar cada solución con sus indicadores y procedencia para responder preguntas en lenguaje natural con evidencia.
 - Evaluar experimentalmente si reutilizar el historial para configurar nuevas corridas mejora la calidad, la convergencia o el tiempo de cómputo.
 
-## Arquitectura
+## Arquitectura de la aplicación
+
+La generación aumentada por recuperación (RAG) interviene en dos momentos. Antes de ejecutar KM-GA, el gateway recupera la información necesaria para preparar la corrida. Después, recupera el horario validado y sus indicadores para responder las preguntas del usuario.
 
 ```mermaid
 flowchart TD
-    U["Usuario"] <--> L["LLM"]
-    L -->|"Preparar una ejecución"| E["RAG de entrada"]
-    C["Instancias, reglas y preferencias"] --> E
-    E -->|"Datos y configuración propuesta con fuentes"| L
-    L <-->|"Solicitud de ejecución y estado de la corrida"| M["Servidor MCP"]
-    M --> K["Motor KM-GA"]
-    K --> V["Validación del horario y cálculo de indicadores"]
-    V --> B[("Base de soluciones")]
-    L -->|"Consultar o comparar horarios"| S["RAG de salida"]
-    B --> S
-    S -->|"Resultados y referencias de las corridas"| L
-    B -.->|"Antecedentes para futuras ejecuciones"| E
+    UI["Electron · frontend web de chat"]
+    G["Backend gateway · contexto de sesión, RAG y cliente MCP"]
+    IA["Proveedor de IA · LLM y caché de contexto"]
+    C[("Catálogo de instancias, reglas y preferencias")]
+    M["Servidor MCP del optimizador"]
+    K["KM-GA y validador de horarios"]
+    B[("Base de soluciones")]
+    UI <-->|"Mensajes, instancias, estado y resultados"| G
+    G <-->|"Contexto de la consulta y respuesta del LLM"| IA
+    C -->|"RAG de entrada"| G
+    G <-->|"Solicitud de ejecución, estado y resultado"| M
+    M <-->|"Instancia y parámetros · horario y métricas"| K
+    G -->|"Registra la corrida validada"| B
+    B -->|"RAG de salida e historial para nuevas corridas"| G
 ```
 
 | Componente | Responsabilidad |
 | --- | --- |
-| LLM | Interpreta la solicitud, coordina las consultas y la ejecución y explica los resultados en el lenguaje del usuario. |
+| Electron y frontend web | La aplicación de escritorio aloja el chat. La interfaz muestra la instancia activa, la configuración, el estado de la ejecución y el horario con sus indicadores. |
+| Backend gateway | Recibe archivos y mensajes, mantiene la relación entre conversación, instancia y corrida, prepara el contexto para el proveedor de IA e invoca al optimizador mediante un cliente MCP. |
+| Proveedor de IA | Ejecuta el LLM para interpretar solicitudes y explicar los resultados. Su caché permite reutilizar partes estables del contexto entre llamadas compatibles. |
 | RAG de entrada | Recupera la instancia y su versión, reglas, parámetros admitidos, preferencias aplicables y antecedentes relevantes. Distingue lo que el usuario exige de lo que sugiere el historial. |
 | Servidor MCP | Expone el optimizador como herramienta. Recibe el identificador de instancia, la variante, los parámetros y la semilla. Valida la solicitud y devuelve el identificador de corrida y su estado, o la causa del error. |
 | KM-GA | Agrupa trabajos por sus perfiles de carga, utiliza los grupos y reglas de prioridad para inicializar la población y evoluciona los candidatos. Su decodificador produce los intervalos de ejecución de cada operación. |
 | Base de soluciones | Conserva entradas, horarios, indicadores, resultados de validación y referencias a los archivos de cada corrida. |
 | RAG de salida | Localiza soluciones comparables, recupera sus valores registrados y explica las diferencias citando las corridas y los archivos que las respaldan. Si falta evidencia, lo indica. |
+
+### Contexto del chat y caché del proveedor
+
+El gateway vincula los mensajes con la instancia, su versión y la corrida seleccionada. Para cada llamada combina la pregunta actual con la evidencia recuperada. El proveedor de IA puede reutilizar en caché el contenido estable, por ejemplo, las instrucciones del asistente y las definiciones de los indicadores. Al cambiar de instancia o de corrida, el gateway recupera la evidencia correspondiente. Si la caché ha caducado, puede reconstruir el contexto a partir de la sesión y los datos guardados.
+
+### De la instancia al resultado
+
+1. **Recibir la instancia.** El usuario adjunta un archivo o selecciona una instancia como `ft06`. El gateway comprueba que puede interpretar las rutas y duraciones e identifica la versión que se usará.
+2. **Preparar la corrida.** El RAG de entrada recupera las reglas, preferencias y antecedentes aplicables. El chat muestra la configuración que se enviará, incluida la semilla.
+3. **Ejecutar mediante MCP.** El cliente MCP del gateway envía al servidor del optimizador la referencia de la instancia y los parámetros. El servidor invoca KM-GA y devuelve el identificador de corrida. Mientras se procesa, el chat puede mostrar su estado.
+4. **Devolver el resultado.** Al finalizar, el gateway recibe por MCP el horario por operación, el resultado de la validación, el *makespan* y el tiempo de cómputo. Guarda la corrida y presenta esos datos en Electron. Si la ejecución falla, muestra el estado y la causa disponible.
+5. **Consultar en el mismo chat.** Ante «¿En qué máquina termina el último trabajo?», el RAG de salida recupera las operaciones de esa corrida. El LLM explica la respuesta con la máquina, el tiempo de finalización y la referencia al horario.
 
 ## Qué se guarda por solución
 
@@ -73,9 +92,13 @@ Las medidas principales son el `Cmax` factible alcanzado con igual presupuesto, 
 
 ```text
 src/
-  assistant/         Coordinación del LLM y consultas del usuario
-  rag/input/         Recuperación de conocimiento para preparar corridas
-  rag/output/        Recuperación y comparación de soluciones
+  desktop/           Aplicación Electron que aloja la interfaz web
+  web/               Chat, carga de instancias y presentación de resultados
+  gateway/           Backend que coordina la sesión y la ejecución
+    assistant/       Contexto del chat, llamadas al proveedor y uso de caché
+    rag/input/       Recuperación de conocimiento para preparar corridas
+    rag/output/      Recuperación y comparación de soluciones
+    mcp_client/      Envío de instancias y consulta del estado y los resultados
   mcp_server/        Herramientas para invocar KM-GA y consultar su estado
   optimizer/         Adaptador al motor existente y validación de resultados
   solutions/         Lectura y escritura del registro de soluciones

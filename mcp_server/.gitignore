@@ -1,0 +1,4 @@
+# Rutas propias de cada equipo
+local.json
+__pycache__/
+.pytest_cache/
