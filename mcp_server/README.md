@@ -140,4 +140,4 @@ Las pruebas de integración lanzan corridas reales y cortas a través del protoc
 
 - Una corrida a la vez y sin cola de espera.
 - No registra las corridas en una base de soluciones ni las compara entre sí; eso corresponde al gateway.
-- Las herramientas del prototipo del gateway todavía usan otro vocabulario de parámetros (`populationSize`, `mutationRate`), que este servidor no acepta.
+- El gateway descubre estas herramientas y las ofrece al modelo con sus propios nombres de parámetros. Su herramienta local `prepare_kmga_config` usa otro vocabulario (`populationSize`, `mutationRate`), que este servidor no acepta.

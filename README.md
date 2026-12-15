@@ -2,7 +2,7 @@
 
 Aplicación de escritorio propuesta para resolver instancias del *Job Shop Scheduling Problem* (JSSP) y consultar los resultados en un chat web integrado en Electron. Desde el chat, el usuario puede seleccionar una instancia del catálogo o cargar un archivo, pedir que se ejecute KM-GA y consultar el horario obtenido. El backend actúa como *gateway* entre el chat, el proveedor de IA y el optimizador.
 
-**Estado del proyecto.** Este repositorio contiene el diseño, las instancias clásicas, un prototipo ejecutable del chat con su gateway y el [servidor MCP de KM-GA](mcp_server/README.md). El motor KM-GA y el prototipo de consulta documental Focus existen por separado. Están pendientes la conexión de extremo a extremo entre el gateway y el servidor MCP, la recuperación de conocimiento (RAG) y la base de soluciones.
+**Estado del proyecto.** Este repositorio contiene el diseño, las instancias clásicas, un prototipo ejecutable del chat con su gateway y el [servidor MCP de KM-GA](mcp_server/README.md). El motor KM-GA y el prototipo de consulta documental Focus existen por separado. El gateway ya se conecta al servidor MCP y puede lanzar corridas. Están pendientes la prueba del flujo completo desde el chat, la recuperación de conocimiento (RAG) y la base de soluciones.
 
 **Instancias disponibles.** El repositorio incluye [242 instancias clásicas de JSSP](data/instances/classical/README.md) para el RAG de entrada y los experimentos con KM-GA. El [catálogo](data/instances/classical/classical.json) permite localizar cada instancia por nombre y consultar sus dimensiones y valores de referencia.
 
@@ -35,7 +35,7 @@ npm test
 
 También se puede abrir la aplicación de escritorio en desarrollo con `npm run dev:electron` y generar el instalador Windows con `npm run dist:win`.
 
-**Estado de integración:** El conector MCP del gateway está preparado y el servidor de KM-GA está en [`mcp_server/`](mcp_server/README.md), pero todavía no se han probado juntos y las herramientas del gateway usan otros nombres de parámetros. RAG permanece en modo *stub*; la aplicación todavía no guarda ni recupera el historial de soluciones.
+**Estado de integración:** El gateway se conecta al servidor de KM-GA de [`mcp_server/`](mcp_server/README.md), descubre sus herramientas y puede lanzar corridas con ellas. Falta probar ese flujo desde el chat con Gemini, y la herramienta local `prepare_kmga_config` todavía usa otros nombres de parámetros. RAG permanece en modo *stub*; la aplicación todavía no guarda ni recupera el historial de soluciones.
 
 ## Objetivos
 
