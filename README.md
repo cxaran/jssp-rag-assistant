@@ -2,13 +2,13 @@
 
 Aplicación de escritorio propuesta para resolver instancias del *Job Shop Scheduling Problem* (JSSP) y consultar los resultados en un chat web integrado en Electron. Desde el chat, el usuario puede seleccionar una instancia del catálogo o cargar un archivo, pedir que se ejecute KM-GA y consultar el horario obtenido. El backend actúa como *gateway* entre el chat, el proveedor de IA y el optimizador.
 
-**Estado del proyecto.** Este repositorio contiene el diseño y las instancias clásicas. El motor KM-GA y el prototipo de consulta documental Focus existen por separado. La aplicación Electron, el gateway, la conexión con el proveedor de IA, la integración MCP y la base de soluciones están pendientes.
+**Estado del proyecto.** Este repositorio contiene el diseño, las instancias clásicas, un prototipo ejecutable del chat con su gateway y el [servidor MCP de KM-GA](mcp_server/README.md). El motor KM-GA y el prototipo de consulta documental Focus existen por separado. Están pendientes la conexión de extremo a extremo entre el gateway y el servidor MCP, la recuperación de conocimiento (RAG) y la base de soluciones.
 
 **Instancias disponibles.** El repositorio incluye [242 instancias clásicas de JSSP](data/instances/classical/README.md) para el RAG de entrada y los experimentos con KM-GA. El [catálogo](data/instances/classical/classical.json) permite localizar cada instancia por nombre y consultar sus dimensiones y valores de referencia.
 
 ## Prototipo ejecutable
 
-La rama incluye una primera aplicación web y de escritorio para conversar con Gemini, cargar instancias JSSP y preparar parámetros KM-GA. El chat conserva el contexto en memoria del navegador; el gateway es sin estado. Las instancias se leen desde `data/instances/classical/`, sin duplicar el catálogo.
+El repositorio incluye una primera aplicación web y de escritorio para conversar con Gemini, cargar instancias JSSP y preparar parámetros KM-GA. El chat conserva el contexto en memoria del navegador; el gateway es sin estado. Las instancias se leen desde `data/instances/classical/`, sin duplicar el catálogo.
 
 ### Requisitos y ejecución
 
@@ -35,7 +35,7 @@ npm test
 
 También se puede abrir la aplicación de escritorio en desarrollo con `npm run dev:electron` y generar el instalador Windows con `npm run dist:win`.
 
-**Estado de integración:** El conector MCP está preparado, pero requiere el servidor KM-GA para ejecutar el optimizador. RAG permanece en modo *stub*; la aplicación todavía no guarda ni recupera el historial de soluciones.
+**Estado de integración:** El conector MCP del gateway está preparado y el servidor de KM-GA está en [`mcp_server/`](mcp_server/README.md), pero todavía no se han probado juntos y las herramientas del gateway usan otros nombres de parámetros. RAG permanece en modo *stub*; la aplicación todavía no guarda ni recupera el historial de soluciones.
 
 ## Objetivos
 
@@ -120,6 +120,8 @@ Una solución validada pasa a ser conocimiento de entrada para la siguiente soli
 Las medidas principales son el `Cmax` factible alcanzado con igual presupuesto, el tiempo hasta alcanzar una calidad de referencia y el tiempo total, incluida la recuperación. Por separado se comprueba si las explicaciones reproducen los valores almacenados y citan la corrida correcta. La mejora del optimizador queda como hipótesis hasta contar con resultados experimentales.
 
 ## Estructura propuesta del repositorio
+
+El código actual todavía no sigue esta estructura: el prototipo está en `electron/`, `web/`, `gateway/` y `packages/shared/`, y el servidor MCP en `mcp_server/`.
 
 ```text
 src/
