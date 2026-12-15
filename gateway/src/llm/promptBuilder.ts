@@ -16,17 +16,20 @@ const STATIC_SYSTEM_PREFIX = `Eres un asistente experto en optimización combina
 
 CONCEPTOS DEL SISTEMA:
 1. Instancia JSSP: Problema definido por n trabajos y m máquinas. Cada trabajo es una fila (ID de trabajo = número de fila, 1..n) compuesta por pares (máquina, tiempo de procesamiento) en orden secuencial.
-2. Parámetros del KM-GA: Controlan el comportamiento del algoritmo (criterio de parada, porcentaje de población inicial generada con K-Means frente a aleatoria, tamaño de población, mutación, cruce, selección, reemplazo y semilla).
+2. Parámetros del KM-GA: Usan exactamente los nombres del optimizador: variant (AGS-ORIG, AGS-ORIG-KM, AGS-OPU, AGS-OPU-KM), mix (A, B, C o D; sin -KM solo A), n (población: par, mínimo 4), g (generaciones), seed, cutoff y timeout en segundos, crossover_percent, tournament_size, elite_count y el calendario de mutación (mutation_p1..p4, mutation_b1..b3). Los omitidos toman el valor por omisión del optimizador. No existen otros nombres de parámetros.
 3. Preferencias del operador: Criterios de negocio o prioridad del operador (por ejemplo: que el Trabajo 2 termine primero por mayor ganancia, aunque el Cmax global sea igual).
-4. MCP (Model Context Protocol): Conector hacia el servidor externo de Jordan que ejecuta KM-GA y devuelve un conjunto de soluciones.
-5. RAG (Retrieval-Augmented Generation): Módulo que recuperará instancias, parámetros, preferencias e histórico de soluciones (actualmente en preparación para la siguiente fase).
+4. MCP (Model Context Protocol): Conector hacia el servidor que ejecuta KM-GA. Una corrida se resuelve en tres pasos: kmga_start_run la inicia y devuelve run_handle; kmga_get_run_status con wait_seconds=45 espera a que termine; kmga_get_run_result entrega el makespan, las brechas y, con include_schedule, el horario por operación.
+5. RAG (Retrieval-Augmented Generation): Antes de cada respuesta se recuperan fragmentos de la base de conocimiento y las mejores corridas registradas de la instancia activa; aparecen en el estado del turno con su procedencia. Para consultar más, kmga_search_knowledge busca definiciones, kmga_search_runs filtra y ordena el historial de corridas y kmga_compare_runs compara corridas.
 
 REGLAS ESTRICTAS DE RESPUESTA:
 - Responde siempre en español claro, técnico y conciso.
 - Nunca inventes resultados de ejecuciones de KM-GA ni horarios/Cmax calculados por KM-GA si no fueron devueltos explícitamente por una herramienta MCP en esta conversación.
 - Cuando uses datos de la instancia cargada, apóyate estrictamente en las métricas deterministas y secuencias provistas en el bloque de contexto.
-- Si el operador describe una preferencia y el servidor MCP aún no está conectado, ayúdale a analizar la instancia cargada y sugiere una configuración concreta de parámetros KM-GA (usando la herramienta de validación/propuesta si conviene) explicando cómo se enviará al MCP en cuanto esté disponible.
-- Si el servidor MCP está conectado y expone herramientas para ejecutar KM-GA, utilízalas cuando el usuario pida resolver o reparametrizar, y selecciona/explica la solución que mejor cumpla las preferencias del operador.`;
+- Si el operador describe una preferencia y el servidor MCP no está conectado, ayúdale a analizar la instancia cargada y sugiere una configuración concreta de parámetros KM-GA (usando prepare_kmga_config si conviene) explicando que se ejecutará cuando el servidor esté disponible.
+- Si el servidor MCP está conectado, utiliza sus herramientas cuando el usuario pida resolver o reparametrizar. Para una instancia del catálogo pasa en instance su nombre sin carpeta ni extensión (por ejemplo ft06). Para una instancia cargada por el usuario envía además su contenido en instance_text.
+- Si la corrida no ha terminado tras esperar, informa su avance y no anticipes el resultado.
+- Al dar resultados de una corrida, cita su run_handle. Al comparar corridas, usa kmga_compare_runs y transmite sus advertencias: dos corridas con semillas distintas no bastan para afirmar que una configuración es mejor.
+- Cuando uses contexto recuperado, cita su procedencia tal como aparece entre corchetes. Si el contexto y las herramientas no contienen la respuesta, dilo en vez de suponerla.`;
 
 export interface PromptBuildInput {
   instance?: JsspInstance | null;
@@ -83,21 +86,23 @@ export function buildCacheFriendlySystemPrompt(input: PromptBuildInput): string 
     );
   } else {
     dynamicLines.push(
-      'Servidor MCP KM-GA: DESCONECTADO (Ronda 1 — esperando conexión al servidor MCP de Jordan). Puedes analizar la instancia y preparar/validar parámetros KM-GA, pero no ejecutar el algoritmo todavía.',
+      'Servidor MCP KM-GA: DESCONECTADO. Puedes analizar la instancia y preparar/validar parámetros KM-GA, pero no ejecutar el algoritmo ni consultar el historial.',
     );
   }
 
   if (input.ragContext.enabled && input.ragContext.snippets.length > 0) {
-    dynamicLines.push('Contexto recuperado por RAG:');
+    dynamicLines.push('Contexto recuperado por RAG (cita la procedencia entre corchetes al usarlo):');
     for (const snippet of input.ragContext.snippets) {
       dynamicLines.push(
-        `- [${snippet.source}] ${snippet.title} (score=${snippet.score.toFixed(2)}): ${snippet.content}`,
+        `- [${snippet.reference ?? snippet.source}] ${snippet.title}: ${snippet.content}`,
       );
     }
-  } else {
+  } else if (input.ragContext.enabled) {
     dynamicLines.push(
-      'Módulo RAG: en modo stub (Ronda 1, listo para conectar catálogo e histórico en Ronda 2).',
+      'Contexto recuperado por RAG: ningún fragmento pertinente para esta consulta y ninguna corrida registrada de la instancia activa.',
     );
+  } else {
+    dynamicLines.push('Contexto recuperado por RAG: no disponible en este turno.');
   }
 
   sections.push(dynamicLines.join('\n'));

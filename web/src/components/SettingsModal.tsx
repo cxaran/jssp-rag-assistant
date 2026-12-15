@@ -165,17 +165,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <div className="modal-section">
           <h3>
-            <Plug size={15} /> Servidor MCP de KM-GA (Jordan)
+            <Plug size={15} /> Servidor MCP de KM-GA
           </h3>
           <p className="help-text">
-            Cuando Jordan entregue el servidor MCP de KM-GA, conéctalo aquí por HTTP (Streamable), SSE o stdio. Sus herramientas aparecerán automáticamente en el chat.
+            Conecta aquí el servidor MCP de KM-GA (carpeta mcp_server) por HTTP (Streamable), SSE o stdio. Sus herramientas aparecerán automáticamente en el chat.
           </p>
 
           <div className="mcp-status-box">
             <span>
               Estado:{' '}
               <strong>
-                {health?.mcp.connected ? 'Conectado' : 'Desconectado (Ronda 1)'}
+                {health?.mcp.connected ? 'Conectado' : 'Desconectado'}
               </strong>
             </span>
             {health?.mcp.connected && (

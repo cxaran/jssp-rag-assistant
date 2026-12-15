@@ -1,6 +1,6 @@
 # Servidor MCP de KM-GA
 
-Expone el laboratorio KM-GA (`ags-jssp-lab`) como herramientas del *Model Context Protocol* para que el gateway del asistente pueda lanzar corridas y consultar sus resultados.
+Expone el laboratorio KM-GA (`ags-jssp-lab`) como herramientas del *Model Context Protocol* para que el gateway del asistente pueda lanzar corridas, consultar sus resultados, buscar y comparar corridas anteriores y recuperar definiciones de la base de conocimiento.
 
 El servidor no contiene código del algoritmo. Importa el paquete `ags_lab` desde la carpeta del laboratorio y delega cada corrida en el mismo mecanismo que usa su interfaz local, de modo que los resultados pasan por la validación de horarios del laboratorio. No escribe nada dentro de esa carpeta: el laboratorio calcula el identificador de cada corrida a partir de sus fuentes, y un archivo nuevo ahí lo cambiaría.
 
@@ -29,6 +29,7 @@ La única ruta obligatoria es la del laboratorio. Se puede indicar de tres maner
 | Laboratorio | `--lab-root` | `KMGA_LAB_ROOT` | `lab_root` | ninguno |
 | Carpeta de corridas | `--runs-dir` | `KMGA_RUNS_DIR` | `runs_dir` | `data/runs` |
 | Catálogo de instancias | `--catalog-dir` | `KMGA_CATALOG_DIR` | `catalog_dir` | `data/instances/classical` |
+| Base de conocimiento | `--knowledge-dir` | `KMGA_KNOWLEDGE_DIR` | `knowledge_dir` | `data/knowledge` |
 | Ejecutable nativo | `--executable` | `KMGA_EXECUTABLE` | `executable` | el de `build/` según el backend |
 
 ## Arranque
@@ -66,14 +67,17 @@ MCP_ARGS=-3.11 C:/ruta/a/jssp-rag-assistant/mcp_server/run_server.py
 
 ## Herramientas
 
-Una corrida puede durar más que la espera de una llamada MCP. Por eso ninguna herramienta espera a que termine.
+Una corrida puede durar más que la espera de una llamada MCP, que suele ser de 60 s. Por eso iniciar una corrida responde de inmediato, y la consulta de estado espera como máximo 45 s.
 
 | Herramienta | Qué hace |
 | --- | --- |
 | `kmga_start_run` | Valida la solicitud, inicia la corrida en segundo plano y devuelve `run_handle`. |
-| `kmga_get_run_status` | Devuelve el estado, la generación alcanzada, el mejor *makespan* hasta el momento y `finished`. |
+| `kmga_get_run_status` | Devuelve el estado, la generación alcanzada, el mejor *makespan* hasta el momento y `finished`. Con `wait_seconds` espera a que la corrida termine. |
 | `kmga_get_run_result` | Devuelve el resumen del resultado validado y, si se pide, una página del horario. |
 | `kmga_cancel_run` | Cancela una corrida en curso. |
+| `kmga_search_runs` | Filtra y ordena las corridas registradas en la base de soluciones. |
+| `kmga_compare_runs` | Compara entre 2 y 6 corridas registradas y advierte cuando no son comparables. |
+| `kmga_search_knowledge` | Recupera fragmentos de la base de conocimiento con su archivo y sección de origen. |
 
 El laboratorio ejecuta una corrida a la vez. Si hay una en curso, `kmga_start_run` responde con un error que la identifica.
 
@@ -115,12 +119,42 @@ Un parámetro con otro nombre se rechaza con un error; no se ignora. Así, una s
 - `final` y `cutoff`: *makespan*, generación, segundos y brecha contra la cota LB1.
 - `reference` y `gap_reference_percent`: el óptimo de `classical.json` o, en las instancias abiertas, la mejor cota superior publicada, y la brecha del resultado contra ese valor.
 - `job_completion_times`: instante en que termina cada trabajo.
+- `last_operations`: las operaciones que terminan en el *makespan*, con su trabajo y su máquina.
 - `history`: hasta 40 puntos de la convergencia. La serie completa está en `history.csv`.
 - `lab_run_id`, `config`, `run_seed`, `directory` y `files`: la procedencia de la corrida y la ubicación de sus archivos.
 
 Con `include_schedule` se agrega el horario por operación. Se puede acotar a un trabajo (`job_id`) o paginar por máquinas (`machine_start`, `machine_limit`), con un máximo de operaciones por respuesta.
 
 **Numeración.** `job_id` y `step` cuentan desde 1, igual que en el asistente. `machine` conserva la numeración del archivo de la instancia.
+
+## Base de soluciones
+
+Cada corrida terminada se registra en `data/runs/solutions.sqlite` con su instancia y la huella de sus datos, la configuración, el estado, la factibilidad, el *makespan*, las brechas, el tiempo y la carpeta de sus archivos.
+
+La base es un índice de las carpetas de `data/runs/jobs`, que siguen siendo la fuente de los datos. Si se borra, el servidor la reconstruye al arrancar.
+
+`kmga_search_runs` filtra por instancia, variante, mezcla y tamaño (`min_jobs`, `max_jobs`, `min_machines`, `max_machines`). Ordena por valor numérico según `order_by`:
+
+| `order_by` | Orden |
+| --- | --- |
+| `makespan` | Menor *makespan* primero. Solo tiene sentido dentro de una misma instancia. |
+| `gap_reference` | Menor brecha contra la referencia del catálogo. Sirve entre instancias distintas. |
+| `seconds` | Corridas más rápidas primero. |
+| `recent` | Corridas más recientes primero. |
+
+Por omisión solo devuelve corridas con horario factible; con `feasible_only` en falso incluye las canceladas y las fallidas.
+
+`kmga_compare_runs` toma la primera corrida como base y devuelve la diferencia de *makespan* y de tiempo de las demás, los parámetros que difieren y estas advertencias:
+
+- Las corridas no resuelven la misma versión de la misma instancia. En ese caso no señala una mejor.
+- Alguna corrida no tiene horario factible.
+- El presupuesto de cómputo difiere (`n`, `g`, `cutoff`, `timeout`, `stop_at_cutoff` o `backend`).
+
+## Base de conocimiento
+
+`kmga_search_knowledge` busca en los documentos Markdown de [`data/knowledge`](../data/knowledge/README.md). Cada sección `##` es un fragmento, y cada resultado indica su archivo y su encabezado para que la respuesta pueda citarlos. Si ninguna sección trata el tema, no devuelve nada.
+
+La búsqueda es léxica (BM25), sin modelos ni dependencias adicionales. Los documentos nuevos o modificados se indexan sin reiniciar el servidor.
 
 ## Dónde quedan las corridas
 
@@ -139,5 +173,6 @@ Las pruebas de integración lanzan corridas reales y cortas a través del protoc
 ## Límites actuales
 
 - Una corrida a la vez y sin cola de espera.
-- No registra las corridas en una base de soluciones ni las compara entre sí; eso corresponde al gateway.
-- El gateway descubre estas herramientas y las ofrece al modelo con sus propios nombres de parámetros. Su herramienta local `prepare_kmga_config` usa otro vocabulario (`populationSize`, `mutationRate`), que este servidor no acepta.
+- La base de conocimiento no tiene todavía documentos de reglas de operación ni de preferencias del operador.
+- La búsqueda de conocimiento es léxica: encuentra los términos de la pregunta, no sus sinónimos.
+- La base de soluciones no resume configuraciones por grupos de corridas; eso queda para el estudio de retroalimentación con historial.

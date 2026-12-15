@@ -6,7 +6,7 @@ import express from 'express';
 import { loadGatewayConfig, type GatewayConfig } from './config.js';
 import { AVAILABLE_GEMINI_MODELS } from './llm/geminiProvider.js';
 import { McpClientManager } from './mcp/mcpManager.js';
-import { StubRagService, type RagService } from './rag/ragService.js';
+import { McpRagService, type RagService } from './rag/ragService.js';
 import { createChatRouter } from './routes/chat.js';
 import { createInstancesRouter } from './routes/instances.js';
 import { createMcpRouter } from './routes/mcp.js';
@@ -19,12 +19,19 @@ export interface GatewayRuntime {
   updateRuntimeConfig: (patch: { apiKey?: string; model?: string }) => void;
 }
 
+/** Dependencias sustituibles en pruebas. */
+export interface GatewayDependencies {
+  createModel?: Parameters<typeof createChatRouter>[0]['createModel'];
+}
+
 export function createGatewayApp(
   overrides: Partial<GatewayConfig> = {},
+  dependencies: GatewayDependencies = {},
 ): GatewayRuntime {
   let config = loadGatewayConfig(overrides);
   const mcpManager = new McpClientManager(config.initialMcpConfig);
-  const ragService = new StubRagService();
+  // La base de conocimiento y la de soluciones viven en el servidor MCP de KM-GA.
+  const ragService = new McpRagService(mcpManager);
 
   const app = express();
 
@@ -61,7 +68,10 @@ export function createGatewayApp(
     });
   });
 
-  app.use('/api/chat', createChatRouter({ getConfig, mcpManager, ragService }));
+  app.use(
+    '/api/chat',
+    createChatRouter({ getConfig, mcpManager, ragService, createModel: dependencies.createModel }),
+  );
   app.use('/api/mcp', createMcpRouter(mcpManager));
   app.use('/api/instances', createInstancesRouter(config.samplesDir));
 
@@ -78,6 +88,7 @@ export function createGatewayApp(
 
 export async function startGatewayServer(
   overrides: Partial<GatewayConfig> = {},
+  dependencies: GatewayDependencies = {},
 ): Promise<{
   server: http.Server;
   url: string;
@@ -85,7 +96,7 @@ export async function startGatewayServer(
   runtime: GatewayRuntime;
   close: () => Promise<void>;
 }> {
-  const runtime = createGatewayApp(overrides);
+  const runtime = createGatewayApp(overrides, dependencies);
   await runtime.mcpManager.initIfConfigured();
 
   const server = http.createServer(runtime.app);

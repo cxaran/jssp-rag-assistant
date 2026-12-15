@@ -56,21 +56,43 @@ export interface JsspParseResult {
 }
 
 /**
- * Parámetros del algoritmo KM-GA descritos para el futuro servidor MCP de Jordan.
+ * Parámetros de una corrida de KM-GA. Llevan los nombres de la herramienta
+ * `kmga_start_run` del servidor MCP, que son los del laboratorio. Los omitidos
+ * toman el valor por omisión del laboratorio.
  */
 export interface KmGaParams {
-  stopCriterion?: {
-    type: 'generations' | 'time_seconds' | 'stagnation';
-    value: number;
-  };
-  /** Porcentaje de población inicial generada con K-Means (0..100) frente a aleatoria */
-  kmeansInitRatio?: number;
-  populationSize?: number;
-  mutationRate?: number;
-  crossoverRate?: number;
-  selectionStrategy?: string;
-  replacementStrategy?: string;
+  variant?: 'AGS-ORIG' | 'AGS-ORIG-KM' | 'AGS-OPU' | 'AGS-OPU-KM';
+  /** Mezcla de la población inicial; sin K-Means solo se admite A */
+  mix?: 'A' | 'B' | 'C' | 'D';
+  /** Tamaño de la población: par, mínimo 4 */
+  n?: number;
+  /** Generaciones */
+  g?: number;
   seed?: number;
+  replica?: number;
+  /** Corte de evaluación, en segundos */
+  cutoff?: number;
+  /** Límite externo, en segundos */
+  timeout?: number;
+  stop_at_cutoff?: boolean;
+  backend?: 'cpu' | 'auto' | 'gpu';
+  crossover_percent?: number;
+  tournament_size?: number;
+  elite_count?: number;
+  inversion_percent?: number;
+  mutation_p1?: number;
+  mutation_p2?: number;
+  mutation_p3?: number;
+  mutation_p4?: number;
+  mutation_b1?: number;
+  mutation_b2?: number;
+  mutation_b3?: number;
+  heuristic_percent?: number;
+  init_perturb_percent?: number;
+  init_inversion_percent?: number;
+  k?: number;
+  restarts?: number;
+  km_init?: 'random' | 'k-means++';
 }
 
 /**
@@ -116,15 +138,17 @@ export interface McpStatusResponse {
 }
 
 export interface RagRetrievedSnippet {
-  source: 'instance_catalog' | 'solution_history' | 'preferences' | 'parameters';
+  source: 'instance_catalog' | 'solution_history' | 'preferences' | 'parameters' | 'knowledge';
   title: string;
   content: string;
   score: number;
+  /** Procedencia citable: archivo y sección, o identificador de corrida */
+  reference?: string;
 }
 
 export interface RagContextBundle {
   enabled: boolean;
-  status: 'stub_round_1' | 'active';
+  status: 'stub_round_1' | 'active' | 'unavailable';
   snippets: RagRetrievedSnippet[];
 }
 

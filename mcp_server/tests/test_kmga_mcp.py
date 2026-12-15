@@ -20,6 +20,7 @@ SERVER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SERVER_ROOT))
 
 from kmga_mcp.catalog import Catalog, reference_values  # noqa: E402
+from kmga_mcp.knowledge import KnowledgeBase  # noqa: E402
 from kmga_mcp.settings import SettingsError, resolve  # noqa: E402
 
 CATALOG_DIR = SERVER_ROOT.parent / "data" / "instances" / "classical"
@@ -51,6 +52,30 @@ def test_referencia_de_instancia_abierta_usa_la_cota_superior():
 def test_configuracion_exige_un_laboratorio_valido(tmp_path):
     with pytest.raises(SettingsError):
         resolve(lab_root=tmp_path)
+
+
+def test_conocimiento_recupera_la_seccion_pertinente_con_su_fuente():
+    knowledge = KnowledgeBase(SERVER_ROOT.parent / "data" / "knowledge")
+    for query, section in (
+        ("¿Qué significa la mezcla D?", "Mezcla de la población inicial"),
+        ("brecha contra LB1", "Brecha contra LB1"),
+        ("¿cuándo son comparables dos corridas?", "Cuándo dos corridas son comparables"),
+        ("mutación por tramos", "Mutación progresiva"),
+    ):
+        best = knowledge.search(query, 3)["fragments"][0]
+        assert best["section"] == section, (query, best["section"])
+        assert best["source"].startswith("data/knowledge/") and best["source"].endswith(".md")
+    # Sin evidencia no se devuelve nada: el asistente debe decir que no la tiene.
+    assert knowledge.search("consumo de combustible", 3)["fragments"] == []
+
+
+def test_conocimiento_detecta_documentos_nuevos(tmp_path):
+    knowledge = KnowledgeBase(tmp_path)
+    assert knowledge.search("prioridad", 3)["fragments"] == []
+    (tmp_path / "preferencias.md").write_text(
+        "# Preferencias\n\n## Trabajos urgentes\n\nEl trabajo 2 tiene prioridad alta.\n", encoding="utf-8")
+    found = knowledge.search("prioridad de los trabajos urgentes", 3)["fragments"]
+    assert [item["section"] for item in found] == ["Trabajos urgentes"]
 
 
 # --------------------------------------------------------------- integración
@@ -95,18 +120,24 @@ async def _wait_finished(session, handle, limit=120):
 def test_corrida_completa_de_ft06_por_mcp(tmp_path):
     async def body(session):
         tools = {tool.name for tool in (await session.list_tools()).tools}
-        assert tools == {"kmga_start_run", "kmga_get_run_status", "kmga_get_run_result", "kmga_cancel_run"}
+        assert tools == {"kmga_start_run", "kmga_get_run_status", "kmga_get_run_result", "kmga_cancel_run",
+                         "kmga_search_runs", "kmga_compare_runs", "kmga_search_knowledge"}
+        empty = _payload(await session.call_tool("kmga_search_runs", {"instance": "ft06"}))
+        assert empty["matched"] == 0 and empty["runs"] == []
 
         started = _payload(await session.call_tool("kmga_start_run", {
             "instance": "ft06", "variant": "AGS-OPU-KM", "mix": "D", "n": 20, "g": 30, "seed": 7}))
         handle = started["run_handle"]
         assert started["instance"] == "ft06" and not started["finished"]
 
-        status = await _wait_finished(session, handle)
-        assert status["status"] == "OK", status
+        # Una sola llamada con espera basta: no hace falta sondear.
+        status = _payload(await session.call_tool("kmga_get_run_status", {"run_handle": handle, "wait_seconds": 45}))
+        assert status["finished"] and status["status"] == "OK", status
 
         result = _payload(await session.call_tool("kmga_get_run_result", {
             "run_handle": handle, "include_schedule": True, "job_id": 2}))
+        last = result["last_operations"]
+        assert last and all(op["end"] == result["final"]["makespan"] for op in last)
         assert result["available"] and result["feasible"]
         makespan = result["final"]["makespan"]
         assert makespan >= 55  # óptimo conocido de ft06
@@ -125,6 +156,30 @@ def test_corrida_completa_de_ft06_por_mcp(tmp_path):
         assert [op["end"] - op["start"] for op in by_step] == [8, 5, 10, 10, 10, 4]
         assert all(a["end"] <= b["start"] for a, b in zip(by_step, by_step[1:]))
         assert result["job_completion_times"]["2"] == by_step[-1]["end"]
+
+        # Base de soluciones: una segunda corrida con más presupuesto y otra semilla.
+        second = _payload(await session.call_tool("kmga_start_run", {
+            "instance": "ft06", "variant": "AGS-OPU-KM", "mix": "D", "n": 40, "g": 60, "seed": 8}))
+        await _wait_finished(session, second["run_handle"])
+        found = _payload(await session.call_tool("kmga_search_runs", {"instance": "FT06"}))
+        assert found["matched"] == 2 and found["registered_runs"] == 2
+        makespans = [run["makespan"] for run in found["runs"]]
+        assert makespans == sorted(makespans) and makespan in makespans
+        assert all(run["feasible"] and run["reference_value"] == 55 and run["directory"] for run in found["runs"])
+        assert _payload(await session.call_tool("kmga_search_runs", {"min_jobs": 10}))["matched"] == 0
+        assert _payload(await session.call_tool("kmga_search_runs", {"variant": "AGS-OPU"}))["matched"] == 0
+
+        compared = _payload(await session.call_tool("kmga_compare_runs", {
+            "run_handles": [handle, second["run_handle"]]}))
+        assert compared["baseline"] == handle
+        assert compared["config_differences"] == {"g": [30, 60], "n": [20, 40], "seed": [7, 8]}
+        other = next(run for run in found["runs"] if run["run_handle"] == second["run_handle"])
+        assert compared["against_baseline"][0]["makespan_difference"] == other["makespan"] - makespan
+        assert compared["best_makespan"] == found["runs"][0]["run_handle"]
+        assert any("presupuesto" in warning for warning in compared["warnings"])
+
+        fragment = _payload(await session.call_tool("kmga_search_knowledge", {"query": "mezcla D"}))["fragments"][0]
+        assert fragment["source"] == "data/knowledge/parametros-kmga.md"
         return handle
 
     handle = anyio.run(_session, tmp_path, body)
@@ -135,8 +190,17 @@ def test_corrida_completa_de_ft06_por_mcp(tmp_path):
         assert result["available"] and result["status"] == "OK"
         unknown = await session.call_tool("kmga_get_run_status", {"run_handle": "0" * 32})
         assert unknown.isError
+        assert _payload(await session.call_tool("kmga_search_runs", {"instance": "ft06"}))["matched"] == 2
+        # La base es un índice: si se pierde, se reconstruye desde las carpetas de las corridas.
+        return True
 
     anyio.run(_session, tmp_path, after_restart)
+    (tmp_path / "solutions.sqlite").unlink()
+
+    async def after_rebuild(session):
+        assert _payload(await session.call_tool("kmga_search_runs", {"instance": "ft06"}))["matched"] == 2
+
+    anyio.run(_session, tmp_path, after_rebuild)
 
 
 @needs_lab

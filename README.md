@@ -2,13 +2,13 @@
 
 Aplicación de escritorio propuesta para resolver instancias del *Job Shop Scheduling Problem* (JSSP) y consultar los resultados en un chat web integrado en Electron. Desde el chat, el usuario puede seleccionar una instancia del catálogo o cargar un archivo, pedir que se ejecute KM-GA y consultar el horario obtenido. El backend actúa como *gateway* entre el chat, el proveedor de IA y el optimizador.
 
-**Estado del proyecto.** Este repositorio contiene el diseño, las instancias clásicas, un prototipo ejecutable del chat con su gateway y el [servidor MCP de KM-GA](mcp_server/README.md). El motor KM-GA y el prototipo de consulta documental Focus existen por separado. El gateway ya se conecta al servidor MCP y puede lanzar corridas. Están pendientes la prueba del flujo completo desde el chat, la recuperación de conocimiento (RAG) y la base de soluciones.
+**Estado del proyecto.** Este repositorio contiene el diseño, las instancias clásicas, un prototipo ejecutable del chat con su gateway y el [servidor MCP de KM-GA](mcp_server/README.md). El motor KM-GA y el prototipo de consulta documental Focus existen por separado. El gateway se conecta al servidor MCP, lanza corridas, las registra en una base de soluciones y recupera conocimiento e historial antes de cada respuesta. El flujo completo del chat está probado con un modelo simulado; falta probarlo con el proveedor real y evaluar la retroalimentación con historial.
 
 **Instancias disponibles.** El repositorio incluye [242 instancias clásicas de JSSP](data/instances/classical/README.md) para el RAG de entrada y los experimentos con KM-GA. El [catálogo](data/instances/classical/classical.json) permite localizar cada instancia por nombre y consultar sus dimensiones y valores de referencia.
 
 ## Prototipo ejecutable
 
-El repositorio incluye una primera aplicación web y de escritorio para conversar con Gemini, cargar instancias JSSP y preparar parámetros KM-GA. El chat conserva el contexto en memoria del navegador; el gateway es sin estado. Las instancias se leen desde `data/instances/classical/`, sin duplicar el catálogo.
+El repositorio incluye una primera aplicación web y de escritorio para conversar con Gemini, cargar instancias JSSP y preparar parámetros KM-GA. El chat conserva el contexto en memoria del navegador; el gateway es sin estado y las corridas se guardan en el servidor MCP. Las instancias se leen desde `data/instances/classical/`, sin duplicar el catálogo.
 
 ### Requisitos y ejecución
 
@@ -35,7 +35,7 @@ npm test
 
 También se puede abrir la aplicación de escritorio en desarrollo con `npm run dev:electron` y generar el instalador Windows con `npm run dist:win`.
 
-**Estado de integración:** El gateway se conecta al servidor de KM-GA de [`mcp_server/`](mcp_server/README.md), descubre sus herramientas y puede lanzar corridas con ellas. Falta probar ese flujo desde el chat con Gemini, y la herramienta local `prepare_kmga_config` todavía usa otros nombres de parámetros. RAG permanece en modo *stub*; la aplicación todavía no guarda ni recupera el historial de soluciones.
+**Estado de integración:** El gateway se conecta al servidor de KM-GA de [`mcp_server/`](mcp_server/README.md) y ofrece sus herramientas al modelo. El gateway y el servidor usan los mismos nombres de parámetros. El servidor registra cada corrida en la base de soluciones y mantiene la [base de conocimiento](data/knowledge/README.md); antes de cada respuesta, el gateway recupera de ahí los fragmentos pertinentes y las mejores corridas de la instancia activa. Falta probar el chat con Gemini real, y la base de conocimiento aún no tiene reglas de operación ni preferencias del operador.
 
 ## Objetivos
 

@@ -20,7 +20,9 @@ import threading
 import uuid
 
 from .catalog import Catalog
+from .knowledge import KnowledgeBase
 from .settings import Settings
+from .store import SolutionStore
 
 MAX_INSTANCE_TEXT_BYTES = 8 * 1024 * 1024
 HISTORY_POINTS = 40
@@ -32,6 +34,28 @@ _HANDLE = re.compile(r"[0-9a-f]{32}")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _RESULT_FILES = ("result.json", "manifest.json", "history.csv", "schedule_final.csv",
                  "schedule_cutoff.csv", "gantt.svg", "clustering.json")
+
+
+class _SubprocessWithoutStdin:
+    """Sustituto de ``subprocess`` para el laboratorio: lanza los procesos sin entrada estándar.
+
+    El laboratorio inicia cada corrida sin indicar ``stdin``, así que el proceso
+    hereda la del servidor. Con el transporte stdio esa entrada es el canal MCP,
+    y en Windows el proceso hijo queda detenido al arrancar mientras el servidor
+    espera el siguiente mensaje: la corrida solo avanzaría cuando el cliente
+    volviera a escribir. Se corrige aquí, en memoria, para no modificar los
+    archivos del laboratorio.
+    """
+
+    def __init__(self, module):
+        self._module = module
+
+    def __getattr__(self, name):
+        return getattr(self._module, name)
+
+    def Popen(self, *args, **kwargs):
+        kwargs.setdefault("stdin", self._module.DEVNULL)
+        return self._module.Popen(*args, **kwargs)
 
 
 class Lab:
@@ -49,6 +73,7 @@ class Lab:
         self.data = importlib.import_module("ags_lab.data")
         self.runner = importlib.import_module("ags_lab.runner")
         self.jobs = importlib.import_module("ags_lab.gui_jobs")
+        self.jobs.subprocess = _SubprocessWithoutStdin(self.jobs.subprocess)
 
 
 def _read_json(path: Path):
@@ -64,6 +89,9 @@ class RunManager:
         self.settings = settings
         self.lab = Lab(settings.lab_root)
         self.catalog = Catalog(settings.catalog_dir)
+        self.knowledge = KnowledgeBase(settings.knowledge_dir)
+        self.store = SolutionStore(settings.runs_dir, lab_version=self.lab.version)
+        self.store.sync()
         self.jobs_dir = settings.runs_dir / "jobs"
         self.uploads_dir = settings.runs_dir / "uploads"
         self.lock = threading.RLock()
@@ -152,7 +180,10 @@ class RunManager:
     # ------------------------------------------------------------------ consulta
     def status(self, handle: str) -> dict:
         snapshot, _, _ = self._locate(handle)
-        return self._status_view(snapshot)
+        view = self._status_view(snapshot)
+        if view["finished"]:
+            self.store.sync()
+        return view
 
     def cancel(self, handle: str) -> dict:
         with self.lock:
@@ -209,6 +240,7 @@ class RunManager:
             "history": history,
             "history_total": len(result.get("history", [])),
             "job_completion_times": self._job_completion(schedule),
+            "last_operations": self._last_operations(schedule, request),
             "convention": CONVENTION,
             "directory": str(attempt),
             "files": [name for name in _RESULT_FILES if (attempt / name).is_file()],
@@ -232,6 +264,16 @@ class RunManager:
         for op in schedule["operations"]:
             ends[op["job"]] = max(ends.get(op["job"], 0), op["end"])
         return {str(job + 1): ends[job] for job in sorted(ends)}
+
+    @staticmethod
+    def _last_operations(schedule, request) -> list | None:
+        """Operaciones que terminan en el makespan: responden «¿dónde termina el último trabajo?»."""
+        if not schedule:
+            return None
+        base = request.get("machine_base", 0)
+        return [{"job_id": op["job"] + 1, "step": op["position"] + 1, "machine": op["machine"] + base,
+                 "start": op["start"], "end": op["end"]}
+                for op in schedule["operations"] if op["end"] == schedule["makespan"]]
 
     @staticmethod
     def _schedule_page(schedule, request, *, job_id, machine_start, machine_limit, max_operations) -> dict:
@@ -315,3 +357,4 @@ class RunManager:
             jobs = list(self.runs.values())
         for job in jobs:
             job.close()
+        self.store.close()

@@ -14,7 +14,7 @@ export interface GatewayHealth {
   mcp: McpStatusResponse;
   rag: {
     enabled: boolean;
-    status: 'stub_round_1' | 'active';
+    status: 'stub_round_1' | 'active' | 'unavailable';
     message: string;
   };
 }

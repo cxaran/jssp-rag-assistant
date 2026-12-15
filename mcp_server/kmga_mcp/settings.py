@@ -24,6 +24,7 @@ class Settings:
     lab_root: Path
     runs_dir: Path
     catalog_dir: Path
+    knowledge_dir: Path
     executable: Path | None = None
 
 
@@ -39,7 +40,8 @@ def _local_values() -> dict:
     return values
 
 
-def resolve(*, lab_root=None, runs_dir=None, catalog_dir=None, executable=None) -> Settings:
+def resolve(*, lab_root=None, runs_dir=None, catalog_dir=None, knowledge_dir=None,
+            executable=None) -> Settings:
     local = _local_values()
 
     def optional(argument, variable, key) -> Path | None:
@@ -64,7 +66,9 @@ def resolve(*, lab_root=None, runs_dir=None, catalog_dir=None, executable=None) 
         raise SettingsError(f"No se encontró classical.json en {catalog}")
 
     runs = pick(runs_dir, "KMGA_RUNS_DIR", "runs_dir", REPO_ROOT / "data" / "runs")
+    knowledge = pick(knowledge_dir, "KMGA_KNOWLEDGE_DIR", "knowledge_dir", REPO_ROOT / "data" / "knowledge")
     binary = optional(executable, "KMGA_EXECUTABLE", "executable")
     if binary is not None and not binary.is_file():
         raise SettingsError(f"No existe el ejecutable indicado: {binary}")
-    return Settings(lab_root=lab, runs_dir=runs, catalog_dir=catalog, executable=binary)
+    return Settings(lab_root=lab, runs_dir=runs, catalog_dir=catalog, knowledge_dir=knowledge,
+                    executable=binary)

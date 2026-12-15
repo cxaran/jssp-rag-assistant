@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import time
 import logging
 import sys
 from typing import Annotated, Any, Literal
 
+import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.fastmcp.tools import Tool
@@ -21,16 +23,22 @@ from pydantic import Field
 
 from . import __version__
 from .runs import MAX_SCHEDULE_OPERATIONS, RunManager
+from .store import ORDERINGS
 from .settings import SettingsError, resolve
 
 INSTRUCTIONS = (
     "Servidor del optimizador KM-GA para el Job Shop Scheduling Problem. "
-    "Flujo: kmga_start_run inicia una corrida y devuelve run_handle; kmga_get_run_status informa el avance; "
-    "cuando finished es true, kmga_get_run_result entrega el makespan, las brechas y, si se pide, el horario. "
-    "Solo se ejecuta una corrida a la vez. Nunca inventes resultados: cita los valores devueltos."
+    "Flujo: kmga_start_run inicia una corrida y devuelve run_handle; kmga_get_run_status con wait_seconds espera "
+    "a que termine; cuando finished es true, kmga_get_run_result entrega el makespan, las brechas y, si se pide, "
+    "el horario. Solo se ejecuta una corrida a la vez. "
+    "Cada corrida terminada queda registrada: kmga_search_runs las filtra y ordena, y kmga_compare_runs las "
+    "compara. kmga_search_knowledge recupera definiciones de parámetros e indicadores con su fuente. "
+    "Nunca inventes resultados: cita los valores devueltos y el run_handle de la corrida que los respalda."
 )
 
 Percent = Annotated[int | None, Field(ge=0, le=100)]
+# Menor que la espera por omisión de una llamada MCP en el cliente (60 s).
+MAX_WAIT_SECONDS = 45
 
 
 def plain_schema(schema: dict) -> dict:
@@ -154,10 +162,20 @@ def build_server(manager: RunManager, *, host: str = "127.0.0.1", port: int = 40
         }
         return manager.start(instance=instance, instance_text=instance_text, config=config)
 
-    def get_run_status(
+    async def get_run_status(
         run_handle: Annotated[str, Field(description="Identificador devuelto por kmga_start_run.")],
+        wait_seconds: Annotated[int, Field(
+            ge=0, le=MAX_WAIT_SECONDS,
+            description=f"Segundos que se espera a que la corrida termine antes de responder, de 0 a "
+                        f"{MAX_WAIT_SECONDS}. Con 0 responde de inmediato.")] = 0,
     ) -> dict[str, Any]:
-        return manager.status(run_handle)
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            status = manager.status(run_handle)
+            if status["finished"] or time.monotonic() >= deadline:
+                return status
+            # Espera sin bloquear el servidor: una cancelación puede llegar mientras tanto.
+            await anyio.sleep(0.25)
 
     def get_run_result(
         run_handle: Annotated[str, Field(description="Identificador devuelto por kmga_start_run.")],
@@ -182,6 +200,46 @@ def build_server(manager: RunManager, *, host: str = "127.0.0.1", port: int = 40
     ) -> dict[str, Any]:
         return manager.cancel(run_handle)
 
+    def search_runs(
+        instance: Annotated[str | None, Field(
+            description="Nombre de la instancia, por ejemplo ft06. Sin él se buscan corridas de todas.")] = None,
+        variant: Annotated[Literal["AGS-ORIG", "AGS-ORIG-KM", "AGS-OPU", "AGS-OPU-KM"] | None, Field(
+            description="Limitar a una variante del algoritmo.")] = None,
+        mix: Annotated[Literal["A", "B", "C", "D"] | None, Field(
+            description="Limitar a una mezcla de población inicial.")] = None,
+        min_jobs: Annotated[int | None, Field(description="Mínimo de trabajos de la instancia.")] = None,
+        max_jobs: Annotated[int | None, Field(description="Máximo de trabajos de la instancia.")] = None,
+        min_machines: Annotated[int | None, Field(description="Mínimo de máquinas de la instancia.")] = None,
+        max_machines: Annotated[int | None, Field(description="Máximo de máquinas de la instancia.")] = None,
+        feasible_only: Annotated[bool, Field(
+            description="Devolver solo corridas con horario factible validado.")] = True,
+        order_by: Annotated[Literal["makespan", "gap_reference", "seconds", "recent"], Field(
+            description="makespan: menor primero. gap_reference: menor brecha contra la referencia del "
+                        "catálogo, útil entre instancias distintas. seconds: más rápidas. recent: más "
+                        "recientes.")] = "makespan",
+        limit: Annotated[int, Field(description="Máximo de corridas devueltas, de 1 a 50.")] = 10,
+    ) -> dict[str, Any]:
+        return manager.store.search(
+            instance=instance, variant=variant, mix=mix, min_jobs=min_jobs, max_jobs=max_jobs,
+            min_machines=min_machines, max_machines=max_machines, feasible_only=feasible_only,
+            order_by=order_by, limit=limit)
+
+    def compare_runs(
+        run_handles: Annotated[list[str], Field(
+            description="Entre 2 y 6 identificadores de corridas terminadas. La primera es la base de "
+                        "la comparación.")],
+    ) -> dict[str, Any]:
+        return manager.store.compare(run_handles)
+
+    def search_knowledge(
+        query: Annotated[str, Field(
+            description="Pregunta o términos a buscar, por ejemplo 'qué significa la mezcla D' o "
+                        "'brecha contra LB1'.")],
+        limit: Annotated[int, Field(description="Máximo de fragmentos devueltos, de 1 a 10.")] = 4,
+    ) -> dict[str, Any]:
+        return manager.knowledge.search(query, limit)
+
+    assert set(ORDERINGS) == {"makespan", "gap_reference", "seconds", "recent"}
     shown = ("variant", "mix", "n", "g", "seed", "cutoff", "timeout", "backend", "crossover_percent",
              "tournament_size", "elite_count")
     tools = [
@@ -196,14 +254,16 @@ def build_server(manager: RunManager, *, host: str = "127.0.0.1", port: int = 40
         StrictTool.from_function(
             get_run_status, name="kmga_get_run_status",
             description="Informa el estado de una corrida: generación alcanzada, mejor makespan hasta el "
-                        "momento y si ya terminó (finished). No espera a que termine.",
+                        "momento y si ya terminó (finished). Con wait_seconds espera a que termine, lo que "
+                        "evita consultar varias veces.",
             annotations=ToolAnnotations(readOnlyHint=True)),
         StrictTool.from_function(
             get_run_result, name="kmga_get_run_result",
             description=(
                 "Entrega el resultado validado de una corrida terminada: makespan final y al corte, brecha "
                 "contra la cota LB1 y contra el valor de referencia del catálogo, instante de terminación de "
-                "cada trabajo, historial de convergencia resumido y archivos generados. Con include_schedule "
+                "cada trabajo, operaciones que terminan en el makespan, historial de convergencia resumido "
+                "y archivos generados. Con include_schedule "
                 "devuelve además una página del horario por operación."
             ),
             annotations=ToolAnnotations(readOnlyHint=True)),
@@ -212,6 +272,30 @@ def build_server(manager: RunManager, *, host: str = "127.0.0.1", port: int = 40
             description="Cancela una corrida en curso. Conserva el avance parcial en disco, pero no produce "
                         "un resultado validado.",
             annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True)),
+        StrictTool.from_function(
+            search_runs, name="kmga_search_runs",
+            description=(
+                "Consulta la base de soluciones: filtra las corridas terminadas por instancia, variante, mezcla "
+                "o tamaño y las ordena por su valor numérico. Cada corrida incluye su configuración principal, "
+                "makespan, brechas, tiempo, run_handle y carpeta de archivos, para citarla como evidencia."
+            ),
+            annotations=ToolAnnotations(readOnlyHint=True)),
+        StrictTool.from_function(
+            compare_runs, name="kmga_compare_runs",
+            description=(
+                "Compara corridas registradas: diferencias de makespan y tiempo contra la primera, parámetros "
+                "que difieren y advertencias cuando no son comparables (otra instancia, otra versión de los "
+                "datos, otro presupuesto o un horario no factible)."
+            ),
+            annotations=ToolAnnotations(readOnlyHint=True)),
+        StrictTool.from_function(
+            search_knowledge, name="kmga_search_knowledge",
+            description=(
+                "Recupera de la base de conocimiento los fragmentos más pertinentes sobre parámetros de KM-GA, "
+                "variantes, mezclas, indicadores e instancias. Cada fragmento indica el archivo y la sección "
+                "de donde proviene."
+            ),
+            annotations=ToolAnnotations(readOnlyHint=True)),
     ]
     for tool in tools:
         tool.parameters = plain_schema(tool.parameters)
@@ -223,6 +307,7 @@ def main(argv=None) -> int:
     parser.add_argument("--lab-root", help="Carpeta del laboratorio (contiene python/ags_lab y build/)")
     parser.add_argument("--runs-dir", help="Carpeta donde se guardan las corridas (por omisión data/runs)")
     parser.add_argument("--catalog-dir", help="Carpeta con classical.json y las instancias")
+    parser.add_argument("--knowledge-dir", help="Carpeta con los documentos de conocimiento (data/knowledge)")
     parser.add_argument("--executable", help="Ejecutable nativo; por omisión el de build/ según el backend")
     parser.add_argument("--transport", choices=("stdio", "streamable-http"), default="stdio")
     parser.add_argument("--host", default="127.0.0.1")
@@ -234,7 +319,8 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="[kmga-mcp] %(levelname)s %(message)s")
     try:
         settings = resolve(lab_root=args.lab_root, runs_dir=args.runs_dir,
-                           catalog_dir=args.catalog_dir, executable=args.executable)
+                           catalog_dir=args.catalog_dir, knowledge_dir=args.knowledge_dir,
+                           executable=args.executable)
         manager = RunManager(settings)
     except (SettingsError, ImportError) as error:
         logging.error("%s", error)
@@ -242,5 +328,7 @@ def main(argv=None) -> int:
     atexit.register(manager.close)
     logging.info("Laboratorio %s en %s", manager.lab.version, settings.lab_root)
     logging.info("Catálogo: %d instancias · corridas en %s", len(manager.catalog), settings.runs_dir)
+    logging.info("Base de soluciones: %d corridas · conocimiento: %d fragmentos",
+                 manager.store.count(), len(manager.knowledge.fragments))
     build_server(manager, host=args.host, port=args.port).run(transport=args.transport)
     return 0

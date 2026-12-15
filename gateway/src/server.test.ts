@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseJsspInstance } from '@jssp/shared';
 import { buildCacheFriendlySystemPrompt } from './llm/promptBuilder.js';
-import { StubRagService } from './rag/ragService.js';
+import { KmGaParamsSchema, validateKmGaParams } from './mcp/mcpContract.js';
+import { McpClientManager } from './mcp/mcpManager.js';
+import { McpRagService, StubRagService, catalogName } from './rag/ragService.js';
 import { startGatewayServer } from './server.js';
 
 test('buildCacheFriendlySystemPrompt mantiene prefijo estable con la instancia', () => {
@@ -50,7 +52,8 @@ test('Gateway endpoints /api/health, /api/mcp/status y /api/instances funcionan 
     const health = (await healthRes.json()) as { ok: boolean; stateless: boolean; rag: { status: string } };
     assert.equal(health.ok, true);
     assert.equal(health.stateless, true);
-    assert.equal(health.rag.status, 'stub_round_1');
+    // Sin servidor MCP no hay de dónde recuperar: el RAG lo declara en vez de aparentar que funciona.
+    assert.equal(health.rag.status, 'unavailable');
 
     const mcpRes = await fetch(`${started.url}/api/mcp/status`);
     assert.equal(mcpRes.status, 200);
@@ -75,6 +78,64 @@ test('Gateway endpoints /api/health, /api/mcp/status y /api/instances funcionan 
   } finally {
     await started.close();
   }
+});
+
+test('El contrato de parámetros usa el vocabulario del optimizador', () => {
+  const ok = KmGaParamsSchema.safeParse({ variant: 'AGS-OPU-KM', mix: 'D', n: 100, g: 500, seed: 7 });
+  assert.equal(ok.success, true);
+  assert.deepEqual(validateKmGaParams({ variant: 'AGS-OPU-KM', mix: 'D', n: 100 }), []);
+
+  // El esquema anterior aceptaba una población de 3; el optimizador exige par y mínimo 4.
+  assert.equal(KmGaParamsSchema.safeParse({ n: 3 }).success, false);
+  assert.match(validateKmGaParams({ n: 7 }).join(' '), /par/);
+  assert.match(validateKmGaParams({ variant: 'AGS-OPU', mix: 'B' }).join(' '), /mezcla A/);
+  assert.match(validateKmGaParams({ mutation_b1: 60, mutation_b2: 50 }).join(' '), /b1 < b2 < b3/);
+  assert.match(validateKmGaParams({ n: 10, tournament_size: 11 }).join(' '), /tournament_size/);
+
+  // Los nombres del contrato provisional ya no forman parte del esquema.
+  const shape = Object.keys(KmGaParamsSchema.shape);
+  for (const legacy of ['populationSize', 'mutationRate', 'crossoverRate', 'stopCriterion']) {
+    assert.equal(shape.includes(legacy), false);
+  }
+});
+
+test('El prompt cita la procedencia del contexto recuperado', () => {
+  const prompt = buildCacheFriendlySystemPrompt({
+    instance: null,
+    mcpStatus: { connected: true, transport: 'stdio', target: 'py', tools: [], lastError: null },
+    ragContext: {
+      enabled: true,
+      status: 'active',
+      snippets: [
+        {
+          source: 'knowledge',
+          title: 'Parámetros de KM-GA · Mezcla de la población inicial',
+          content: 'D: 20 % con P1 y SPT…',
+          score: 4.2,
+          reference: 'data/knowledge/parametros-kmga.md § Mezcla de la población inicial',
+        },
+        {
+          source: 'solution_history',
+          title: 'Corrida registrada 1 de 2 para ft06',
+          content: 'AGS-OPU-KM, mezcla D, n=100, g=500, semilla 1: makespan 65.',
+          score: 1,
+          reference: 'corrida ae88f9f2',
+        },
+      ],
+    },
+  });
+  assert.match(prompt, /\[data\/knowledge\/parametros-kmga\.md § Mezcla de la población inicial\]/);
+  assert.match(prompt, /\[corrida ae88f9f2\] Corrida registrada 1 de 2 para ft06: .*makespan 65/);
+});
+
+test('McpRagService no recupera nada sin conexión y no rompe el chat', async () => {
+  const rag = new McpRagService(new McpClientManager());
+  const res = await rag.retrieveContext({ query: '¿qué es la mezcla D?', instance: null });
+  assert.deepEqual(res, { enabled: false, status: 'unavailable', snippets: [] });
+  assert.equal(rag.getHealth().enabled, false);
+  assert.equal(catalogName('abz/abz5.txt'), 'abz5');
+  assert.equal(catalogName('ft06.txt'), 'ft06');
+  assert.equal(catalogName('ft06'), 'ft06');
 });
 
 test('StubRagService devuelve estructura limpia de Ronda 1', async () => {

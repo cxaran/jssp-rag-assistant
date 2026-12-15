@@ -10,7 +10,7 @@ import type {
 import { jsonSchema, tool, type ToolSet } from 'ai';
 
 /**
- * Administra la conexión del Gateway con el servidor MCP externo (KM-GA de Jordan).
+ * Administra la conexión del Gateway con el servidor MCP de KM-GA.
  * Soporta los 3 transportes estándar de MCP:
  * - Streamable HTTP (`http`)
  * - Server-Sent Events (`sse`)
@@ -132,6 +132,30 @@ export class McpClientManager {
       tools: this.tools,
       lastError: this.lastError,
     };
+  }
+
+  hasTool(name: string): boolean {
+    return this.client !== null && this.tools.some((t) => t.name === name);
+  }
+
+  /**
+   * Invoca una herramienta del servidor y devuelve su respuesta JSON ya interpretada.
+   * Lanza un error si no hay conexión o si la herramienta responde con error.
+   */
+  async callToolJson<T>(name: string, args: Record<string, unknown>): Promise<T> {
+    if (!this.client) {
+      throw new Error('No hay conexión con el servidor MCP.');
+    }
+    const result = await this.client.callTool({ name, arguments: args });
+    const content = Array.isArray(result.content) ? result.content : [];
+    const text = content
+      .filter((part): part is { type: 'text'; text: string } => part?.type === 'text')
+      .map((part) => part.text)
+      .join('');
+    if (result.isError) {
+      throw new Error(text || `La herramienta ${name} respondió con error.`);
+    }
+    return JSON.parse(text) as T;
   }
 
   /**

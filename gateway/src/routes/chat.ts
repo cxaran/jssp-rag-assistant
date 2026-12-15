@@ -4,6 +4,7 @@ import {
   stepCountIs,
   streamText,
   tool,
+  type LanguageModel,
   type ToolSet,
   type UIMessage,
 } from 'ai';
@@ -16,7 +17,7 @@ import type {
 import type { GatewayConfig } from '../config.js';
 import { createGeminiModel } from '../llm/geminiProvider.js';
 import { buildCacheFriendlySystemPrompt } from '../llm/promptBuilder.js';
-import { KmGaParamsSchema } from '../mcp/mcpContract.js';
+import { KmGaParamsSchema, validateKmGaParams } from '../mcp/mcpContract.js';
 import type { McpClientManager } from '../mcp/mcpManager.js';
 import type { RagService } from '../rag/ragService.js';
 
@@ -40,12 +41,21 @@ function extractTextFromUIMessage(msg?: UIMessage): string {
   return typeof legacyContent === 'string' ? legacyContent : '';
 }
 
+/**
+ * Pasos por mensaje: iniciar la corrida, esperar (hasta dos veces), obtener el
+ * resultado y responder, con margen para preparar parámetros o consultar el historial.
+ */
+const MAX_STEPS = 8;
+
 export function createChatRouter(deps: {
   getConfig: () => GatewayConfig;
   mcpManager: McpClientManager;
   ragService: RagService;
+  /** Sustituye al proveedor real; se usa en pruebas con un modelo simulado. */
+  createModel?: (apiKey: string, modelId: string) => LanguageModel;
 }) {
   const router = Router();
+  const createModel = deps.createModel ?? createGeminiModel;
 
   router.post('/', async (req, res) => {
     try {
@@ -75,7 +85,7 @@ export function createChatRouter(deps: {
         .reverse()
         .find((m) => m.role === 'user');
 
-      // Hook RAG (stub en Ronda 1, transparente para Ronda 2)
+      // Recuperación previa a la generación: conocimiento e historial de la instancia activa
       const ragContext = await deps.ragService.retrieveContext({
         query: extractTextFromUIMessage(lastUserMsg),
         instance: body.instance ?? null,
@@ -91,11 +101,11 @@ export function createChatRouter(deps: {
         ragContext,
       });
 
-      // Herramienta auxiliar local + herramientas descubiertas del servidor MCP de Jordan
+      // Herramienta auxiliar local + herramientas descubiertas del servidor MCP de KM-GA
       const localTools: ToolSet = {
         prepare_kmga_config: tool({
           description:
-            'Valida y estructura una propuesta de parámetros del algoritmo KM-GA lista para enviarse al servidor MCP cuando esté conectado.',
+            'Valida una propuesta de parámetros de KM-GA sin ejecutar nada. Usa los mismos nombres que kmga_start_run; sirve para proponer una configuración al operador antes de lanzarla o cuando el servidor MCP no está conectado.',
           inputSchema: z.object({
             params: KmGaParamsSchema,
             rationale: z
@@ -104,16 +114,24 @@ export function createChatRouter(deps: {
                 'Justificación breve de los parámetros sugeridos según instancia y preferencias',
               ),
           }),
-          execute: async ({ params, rationale }) => ({
-            readyForMcp: true,
-            mcpConnected: mcpStatus.connected,
-            instanceName: body.instance?.name ?? null,
-            params,
-            rationale,
-            note: mcpStatus.connected
-              ? 'Parámetros validados. Puedes invocar la herramienta MCP de ejecución.'
-              : 'Parámetros validados y listos para el servidor MCP de Jordan (actualmente desconectado).',
-          }),
+          execute: async ({ params, rationale }) => {
+            const errors = validateKmGaParams(params);
+            const valid = errors.length === 0;
+            return {
+              valid,
+              errors,
+              readyForMcp: valid,
+              mcpConnected: mcpStatus.connected,
+              instanceName: body.instance?.name ?? null,
+              params,
+              rationale,
+              note: !valid
+                ? 'La configuración no es admisible. Corrige los errores antes de proponerla.'
+                : mcpStatus.connected
+                  ? 'Parámetros válidos. Para ejecutar, pásalos tal cual a kmga_start_run junto con instance.'
+                  : 'Parámetros válidos. Se podrán ejecutar cuando el servidor MCP de KM-GA esté conectado.',
+            };
+          },
         }),
       };
 
@@ -141,11 +159,11 @@ export function createChatRouter(deps: {
       });
 
       const result = streamText({
-        model: createGeminiModel(apiKey, modelId),
+        model: createModel(apiKey, modelId),
         system: systemPrompt,
         messages: modelMessages,
         tools,
-        stopWhen: stepCountIs(5),
+        stopWhen: stepCountIs(MAX_STEPS),
       });
 
       result.pipeUIMessageStreamToResponse(res, {

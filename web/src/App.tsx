@@ -113,7 +113,7 @@ export const App: React.FC = () => {
             type="button"
             className={`status-pill clickable ${health?.mcp.connected ? 'pill-ok' : 'pill-warn'}`}
             onClick={() => setSettingsOpen(true)}
-            title="Configurar conexión al servidor MCP de Jordan"
+            title="Configurar conexión al servidor MCP de KM-GA"
           >
             <Plug size={12} />
             MCP:{' '}
@@ -124,10 +124,10 @@ export const App: React.FC = () => {
 
           <span
             className="status-pill pill-muted"
-            title={health?.rag.message ?? 'RAG preparado para Ronda 2'}
+            title={health?.rag.message ?? 'RAG no disponible'}
           >
             <Database size={12} />
-            RAG: Stub R1
+            RAG: {health?.rag.enabled ? 'activo' : 'inactivo'}
           </span>
 
           {window.electronAPI?.isElectron && (
