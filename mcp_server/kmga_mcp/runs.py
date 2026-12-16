@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import threading
 import uuid
 
@@ -156,9 +157,17 @@ class RunManager:
                                        request, self.settings.executable)
             job.start()
             self.runs[handle] = job
-        return self._status_view(job.snapshot())
+        return self._status_view(job.snapshot(), request)
 
-    def _resolve_instance(self, instance, instance_text) -> dict:
+    def describe_instance(self, instance=None, instance_text=None) -> dict:
+        """Resuelve la identidad con el mismo lector que start, sin registrar ni ejecutar una corrida."""
+        with tempfile.TemporaryDirectory() as scratch:
+            source = self._resolve_instance(instance, instance_text, upload_root=Path(scratch))
+            normalized = self.lab.data.load(source["path"])
+        return {"instance": source["name"], "origin": source["origin"], "reference": source["reference"],
+                **{key: normalized[key] for key in ("logical_sha256", "jobs", "machines")}}
+
+    def _resolve_instance(self, instance, instance_text, *, upload_root=None) -> dict:
         if instance_text is None:
             entry = self.catalog.find(instance)
             return {**entry, "origin": "catalog"}
@@ -170,7 +179,7 @@ class RunManager:
         name = Path(str(instance or "instancia").replace("\\", "/")).stem
         if not _NAME.fullmatch(name):
             raise ValueError("El nombre de la instancia solo admite letras, dígitos, punto, guion y guion bajo")
-        directory = self.uploads_dir / hashlib.sha256(content).hexdigest()[:16]
+        directory = (upload_root or self.uploads_dir) / hashlib.sha256(content).hexdigest()[:16]
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{name}.txt"
         if not path.is_file() or path.read_bytes() != content:
@@ -179,8 +188,8 @@ class RunManager:
 
     # ------------------------------------------------------------------ consulta
     def status(self, handle: str) -> dict:
-        snapshot, _, _ = self._locate(handle)
-        view = self._status_view(snapshot)
+        snapshot, request, _ = self._locate(handle)
+        view = self._status_view(snapshot, request)
         if view["finished"]:
             self.store.sync()
         return view
@@ -189,16 +198,16 @@ class RunManager:
         with self.lock:
             job = self.runs.get(self._checked(handle))
         if job is None:
-            snapshot, _, _ = self._locate(handle)
-            return self._status_view(snapshot) | {"message": "La corrida ya no está en ejecución"}
-        return self._status_view(job.cancel())
+            snapshot, request, _ = self._locate(handle)
+            return self._status_view(snapshot, request) | {"message": "La corrida ya no está en ejecución"}
+        return self._status_view(job.cancel(), job.request)
 
     def result(self, handle: str, *, endpoint="final", include_schedule=False, job_id=None,
-               machine_start=0, machine_limit=20, max_operations=MAX_SCHEDULE_OPERATIONS) -> dict:
+               machine_start=0, machine_limit=20, max_operations=MAX_SCHEDULE_OPERATIONS, operation_offset=0) -> dict:
         if endpoint not in ("final", "cutoff"):
             raise ValueError("endpoint debe ser final o cutoff")
         snapshot, request, attempt = self._locate(handle)
-        view = self._status_view(snapshot)
+        view = self._status_view(snapshot, request)
         if not view["finished"] or attempt is None or not (attempt / "result.json").is_file():
             message = ("La corrida sigue en curso; consulta su estado y vuelve a pedir el resultado al terminar"
                        if not view["finished"] else "La corrida terminó sin dejar un resultado completo")
@@ -212,8 +221,13 @@ class RunManager:
         chosen = result.get(endpoint) or {}
         schedule = chosen.get("schedule")
         makespan = chosen.get("makespan") if schedule else None
+        full_history = result.get("history", [])
         history = [{"generation": row["generation"], "best": row["best"], "seconds": _rounded(row.get("seconds"))}
-                   for row in jobs.sample_history(result.get("history", []), HISTORY_POINTS)]
+                   for row in jobs.sample_history(full_history, HISTORY_POINTS)]
+        improvements = []
+        for row in full_history:
+            if not improvements or row["best"] < improvements[-1]["best"]:
+                improvements.append({"generation": row["generation"], "best": row["best"]})
 
         answer = view | {
             "available": True,
@@ -238,7 +252,9 @@ class RunManager:
                                       if makespan is not None and reference else None),
             "wall_seconds": _rounded(result.get("wrapper_wall_seconds"), 3),
             "history": history,
-            "history_total": len(result.get("history", [])),
+            "history_total": len(full_history),
+            "improvements": improvements,
+            "last_generation": full_history[-1]["generation"] if full_history else result.get("terminal_generation"),
             "job_completion_times": self._job_completion(schedule),
             "last_operations": self._last_operations(schedule, request),
             "convention": CONVENTION,
@@ -248,7 +264,7 @@ class RunManager:
         if include_schedule:
             answer["schedule"] = self._schedule_page(
                 schedule, request, job_id=job_id, machine_start=machine_start,
-                machine_limit=machine_limit, max_operations=max_operations)
+                machine_limit=machine_limit, max_operations=max_operations, operation_offset=operation_offset)
         return answer
 
     # ------------------------------------------------------------------ apoyo
@@ -276,18 +292,20 @@ class RunManager:
                 for op in schedule["operations"] if op["end"] == schedule["makespan"]]
 
     @staticmethod
-    def _schedule_page(schedule, request, *, job_id, machine_start, machine_limit, max_operations) -> dict:
+    def _schedule_page(schedule, request, *, job_id, machine_start, machine_limit, max_operations, operation_offset=0) -> dict:
         if not schedule:
             raise ValueError("Este endpoint no tiene un horario validado")
         shape, base = request["instance"], request.get("machine_base", 0)
         for name, value in (("machine_start", machine_start), ("machine_limit", machine_limit),
-                            ("max_operations", max_operations)):
+                            ("max_operations", max_operations), ("operation_offset", operation_offset)):
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f"{name} debe ser un entero")
         if not 0 <= machine_start < shape["machines"] or not 1 <= machine_limit <= 50:
             raise ValueError("Página de máquinas fuera de rango")
         if not 1 <= max_operations <= 2000:
             raise ValueError("max_operations debe estar entre 1 y 2000")
+        if operation_offset < 0:
+            raise ValueError("operation_offset debe ser no negativo")
         if job_id is not None and (isinstance(job_id, bool) or not isinstance(job_id, int)
                                    or not 1 <= job_id <= shape["jobs"]):
             raise ValueError(f"job_id debe estar entre 1 y {shape['jobs']}")
@@ -297,12 +315,15 @@ class RunManager:
         # Un solo trabajo se lee mejor en el orden de su ruta; varios, máquina por máquina.
         selected.sort(key=(lambda op: op["position"]) if job_id is not None
                       else (lambda op: (op["machine"], op["start"], op["job"])))
-        page = selected[:max_operations]
+        page = selected[operation_offset:operation_offset + max_operations]
+        next_offset = operation_offset + len(page)
         return {
             "makespan": schedule["makespan"],
             "total_operations": len(schedule["operations"]),
             "matched_operations": len(selected),
-            "truncated": len(selected) > len(page),
+            "truncated": next_offset < len(selected),
+            "operation_offset": operation_offset,
+            "next_operation_offset": next_offset if next_offset < len(selected) else None,
             "machine_start": machine_start,
             "machine_limit": min(machine_limit, shape["machines"] - machine_start),
             "total_machines": shape["machines"],
@@ -337,12 +358,14 @@ class RunManager:
                         "elapsed_seconds": None, "progress": {}, "error": None}
         return snapshot, request, attempt
 
-    def _status_view(self, snapshot: dict) -> dict:
+    def _status_view(self, snapshot: dict, request: dict) -> dict:
         progress = snapshot.get("progress") or {}
         status = snapshot["status"]
         return {
             "run_handle": snapshot["id"],
-            "instance": snapshot.get("instance_id"),
+            "instance": request.get("instance_id") or snapshot.get("instance_id"),
+            "logical_sha256": (request.get("instance") or {}).get("logical_sha256"),
+            "origin": request.get("origin"),
             "status": status,
             "stage": snapshot.get("stage"),
             "finished": status not in self.lab.jobs.ACTIVE,

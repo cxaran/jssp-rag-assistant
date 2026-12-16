@@ -11,6 +11,7 @@ class Catalog:
         entries = json.loads((self.directory / "classical.json").read_text(encoding="utf-8-sig"))
         self._by_name = {entry["name"].lower(): entry for entry in entries}
         self._by_path = {entry["path"].lower(): entry for entry in entries}
+        self._by_stem = {Path(entry["path"]).stem.lower(): entry for entry in entries}
 
     def __len__(self) -> int:
         return len(self._by_name)
@@ -21,7 +22,7 @@ class Catalog:
             raise ValueError("Indica el nombre de una instancia del catálogo, por ejemplo ft06")
         key = reference.strip().replace("\\", "/").lower()
         entry = (self._by_name.get(key) or self._by_path.get(key)
-                 or self._by_name.get(Path(key).stem))
+                 or self._by_name.get(Path(key).stem) or self._by_stem.get(Path(key).stem))
         if entry is None:
             raise ValueError(
                 f"La instancia {reference!r} no está en el catálogo de {len(self)} instancias. "

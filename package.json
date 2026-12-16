@@ -10,6 +10,7 @@
     "electron"
   ],
   "scripts": {
+    "predev": "npm run build:shared",
     "dev": "concurrently -n GATEWAY,WEB -c cyan,magenta \"npm run dev -w gateway\" \"npm run dev -w web\"",
     "dev:gateway": "npm run dev -w gateway",
     "dev:web": "npm run dev -w web",
@@ -19,7 +20,7 @@
     "build:gateway": "npm run build -w gateway",
     "build:web": "npm run build -w web",
     "dist:win": "npm run build && npm run dist:win -w electron",
-    "test": "npm run test -w @jssp/shared && npm run test -w gateway"
+    "test": "npm run test -w @jssp/shared && npm run test -w gateway && npm run test -w web"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

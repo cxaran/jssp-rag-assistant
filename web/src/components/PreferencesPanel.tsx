@@ -103,7 +103,7 @@ export const PreferencesPanel: React.FC<PreferencesPanelProps> = ({
         </ul>
       ) : (
         <p className="empty-mini">
-          Las preferencias se envían en memoria junto al contexto en cada turno y desaparecen al cerrar la ventana.
+          Las preferencias se guardan en este navegador para el experimento activo y se envían a Gemini con cada consulta.
         </p>
       )}
     </section>

@@ -40,7 +40,7 @@ export function createInstancesRouter(samplesDir: string) {
           numMachines: parsed.instance.numMachines,
           trivialLowerBound: parsed.instance.metrics.trivialLowerBound,
           rawText: raw,
-          instance: parsed.instance,
+          instance: { ...parsed.instance, catalogPath: filename },
         };
       })
       .filter(Boolean);

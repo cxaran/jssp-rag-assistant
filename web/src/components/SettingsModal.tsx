@@ -39,7 +39,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ? health.mcp.target
       : 'http://127.0.0.1:4000/mcp',
   );
-  const [command, setCommand] = useState('node');
+  const [command, setCommand] = useState('');
   const [argsText, setArgsText] = useState('');
   const [mcpBusy, setMcpBusy] = useState(false);
   const [mcpError, setMcpError] = useState<string | null>(null);
@@ -50,8 +50,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const trimmed = localKey.trim();
     onChangeApiKey(trimmed);
     if (window.electronAPI?.isElectron && trimmed) {
-      await window.electronAPI.saveApiKey(trimmed);
-      setSavedNotice('API key guardada en la configuración local de Electron.');
+      try {
+        await window.electronAPI.saveApiKey(trimmed);
+        setSavedNotice('Clave guardada con el cifrado del sistema.');
+      } catch {
+        setSavedNotice('La clave se aplicó en esta ventana, pero no se pudo guardar cifrada.');
+      }
     } else {
       setSavedNotice(
         trimmed
@@ -92,6 +96,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       const status = await disconnectMcp(gatewayUrl);
       onMcpUpdated(status);
+    } catch (err) {
+      setMcpError(err instanceof Error ? err.message : String(err));
     } finally {
       setMcpBusy(false);
     }
@@ -105,10 +111,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-label="Configuración" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Configuración de Gemini y MCP</h2>
-          <button type="button" className="btn-icon" onClick={onClose}>
+          <button type="button" className="btn-icon" aria-label="Cerrar configuración" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
@@ -180,20 +186,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </span>
             {health?.mcp.connected && (
               <span className="badge badge-ok">
-                {health.mcp.tools.length} tool(s)
+                {health.mcp.tools.length} herramientas
               </span>
             )}
           </div>
 
           {health?.mcp.connected && health.mcp.tools.length > 0 && (
-            <ul className="tool-list">
+            <details className="fragment"><summary>Ver herramientas disponibles</summary><ul className="tool-list">
               {health.mcp.tools.map((t) => (
                 <li key={t.name}>
                   <code>{t.name}</code>
                   {t.description ? ` — ${t.description}` : ''}
                 </li>
               ))}
-            </ul>
+            </ul></details>
           )}
 
           <label className="field-label">Transporte MCP</label>
@@ -227,7 +233,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="input"
                 value={argsText}
                 onChange={(e) => setArgsText(e.target.value)}
-                placeholder="ruta/al/servidor-mcp.js"
+                placeholder="-3.11 ruta/al/servidor/run_server.py"
               />
             </>
           ) : (

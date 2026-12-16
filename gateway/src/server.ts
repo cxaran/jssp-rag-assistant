@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import cors from 'cors';
-import express from 'express';
+import express, { type Request } from 'express';
 import { loadGatewayConfig, type GatewayConfig } from './config.js';
 import { AVAILABLE_GEMINI_MODELS } from './llm/geminiProvider.js';
 import { McpClientManager } from './mcp/mcpManager.js';
@@ -10,6 +10,23 @@ import { McpRagService, type RagService } from './rag/ragService.js';
 import { createChatRouter } from './routes/chat.js';
 import { createInstancesRouter } from './routes/instances.js';
 import { createMcpRouter } from './routes/mcp.js';
+import { createLabRouter } from './routes/lab.js';
+
+function trustedBrowserOrigin(req: Request): boolean {
+  const origin = req.header('Origin');
+  const loopback = (hostname: string) => ['127.0.0.1', 'localhost', '::1', '[::1]', '::ffff:127.0.0.1'].includes(hostname);
+  // Vite proxies /api using changeOrigin. Electron loads the gateway's own loopback URL.
+  try {
+    const host = new URL(`${req.protocol}://${req.get('host')}`);
+    if (loopback(req.socket.localAddress ?? '') && !loopback(host.hostname)) return false;
+    if (!origin) return true;
+    const caller = new URL(origin);
+    return caller.origin === host.origin ||
+      (loopback(host.hostname) && loopback(caller.hostname) && caller.protocol === 'http:' && caller.port === '5173');
+  } catch {
+    return false;
+  }
+}
 
 export interface GatewayRuntime {
   app: express.Express;
@@ -34,6 +51,13 @@ export function createGatewayApp(
   const ragService = new McpRagService(mcpManager);
 
   const app = express();
+  app.use('/api', (req, res, next) => {
+    if (!trustedBrowserOrigin(req)) {
+      res.status(403).json({ error: 'Origen no autorizado para el gateway local.' });
+      return;
+    }
+    next();
+  });
 
   app.use(
     cors({
@@ -73,6 +97,7 @@ export function createGatewayApp(
     createChatRouter({ getConfig, mcpManager, ragService, createModel: dependencies.createModel }),
   );
   app.use('/api/mcp', createMcpRouter(mcpManager));
+  app.use('/api/lab', createLabRouter(mcpManager, config.samplesDir));
   app.use('/api/instances', createInstancesRouter(config.samplesDir));
 
   // En modo Electron / producción, sirve el bundle estático del front web

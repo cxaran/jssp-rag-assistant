@@ -65,13 +65,14 @@ MCP_COMMAND=py
 MCP_ARGS=-3.11 C:/ruta/a/jssp-rag-assistant/mcp_server/run_server.py
 ```
 
-## Herramientas
+## Las ocho herramientas MCP
 
 Una corrida puede durar más que la espera de una llamada MCP, que suele ser de 60 s. Por eso iniciar una corrida responde de inmediato, y la consulta de estado espera como máximo 45 s.
 
 | Herramienta | Qué hace |
 | --- | --- |
-| `kmga_start_run` | Valida la solicitud, inicia la corrida en segundo plano y devuelve `run_handle`. |
+| `kmga_describe_instance` | Lee una instancia del catálogo o el texto enviado y devuelve `instance`, `logical_sha256`, `origin`, `jobs`, `machines` y `reference` sin iniciar una corrida. |
+| `kmga_start_run` | Valida la solicitud, inicia la corrida en segundo plano y devuelve `run_handle`, `instance`, `origin` y `logical_sha256`. |
 | `kmga_get_run_status` | Devuelve el estado, la generación alcanzada, el mejor *makespan* hasta el momento y `finished`. Con `wait_seconds` espera a que la corrida termine. |
 | `kmga_get_run_result` | Devuelve el resumen del resultado validado y, si se pide, una página del horario. |
 | `kmga_cancel_run` | Cancela una corrida en curso. |
@@ -121,9 +122,10 @@ Un parámetro con otro nombre se rechaza con un error; no se ignora. Así, una s
 - `job_completion_times`: instante en que termina cada trabajo.
 - `last_operations`: las operaciones que terminan en el *makespan*, con su trabajo y su máquina.
 - `history`: hasta 40 puntos de la convergencia. La serie completa está en `history.csv`.
+- `improvements` contiene el primer valor observado y cada mejora estricta del mejor *makespan* acumulado, con su generación. `last_generation` indica la última generación observada de la corrida. Estos campos describen la evolución completa incluso cuando se consulta el horario al corte.
 - `lab_run_id`, `config`, `run_seed`, `directory` y `files`: la procedencia de la corrida y la ubicación de sus archivos.
 
-Con `include_schedule` se agrega el horario por operación. Se puede acotar a un trabajo (`job_id`) o paginar por máquinas (`machine_start`, `machine_limit`), con un máximo de operaciones por respuesta.
+Con `include_schedule` se agrega el horario por operación. Se puede acotar a un trabajo (`job_id`) o paginar por máquinas (`machine_start`, `machine_limit`). Para leer una selección completa, empieza con `operation_offset=0` y repite la llamada con `schedule.next_operation_offset` mientras tenga valor. Cuando sea `null`, avanza al siguiente bloque de máquinas sumando `schedule.machine_limit` a `machine_start` hasta alcanzar `schedule.total_machines`.
 
 **Numeración.** `job_id` y `step` cuentan desde 1, igual que en el asistente. `machine` conserva la numeración del archivo de la instancia.
 
@@ -131,9 +133,9 @@ Con `include_schedule` se agrega el horario por operación. Se puede acotar a un
 
 Cada corrida terminada se registra en `data/runs/solutions.sqlite` con su instancia y la huella de sus datos, la configuración, el estado, la factibilidad, el *makespan*, las brechas, el tiempo y la carpeta de sus archivos.
 
-La base es un índice de las carpetas de `data/runs/jobs`, que siguen siendo la fuente de los datos. Si se borra, el servidor la reconstruye al arrancar.
+La base es un índice de las carpetas de `data/runs/jobs`, que siguen siendo la fuente de los datos. Si se borra, el servidor la reconstruye al arrancar. La migración automática de la versión 1 a la 2 conserva las filas existentes y recupera `logical_sha256` de la solicitud o del resultado histórico cuando están disponibles. Si falta temporalmente el resultado de una corrida completada, una sincronización posterior vuelve a buscarlo.
 
-`kmga_search_runs` filtra por instancia, variante, mezcla y tamaño (`min_jobs`, `max_jobs`, `min_machines`, `max_machines`). Ordena por valor numérico según `order_by`:
+`kmga_search_runs` filtra por nombre, `logical_sha256`, variante, mezcla y tamaño (`min_jobs`, `max_jobs`, `min_machines`, `max_machines`). Usa la huella lógica como único filtro de identidad para recuperar también archivos equivalentes con otros nombres o saltos de línea. Los filtros se combinan con AND. El criterio de orden lo establece `order_by`.
 
 | `order_by` | Orden |
 | --- | --- |
@@ -146,7 +148,7 @@ Por omisión solo devuelve corridas con horario factible; con `feasible_only` en
 
 `kmga_compare_runs` toma la primera corrida como base y devuelve la diferencia de *makespan* y de tiempo de las demás, los parámetros que difieren y estas advertencias:
 
-- Las corridas no resuelven la misma versión de la misma instancia. En ese caso no señala una mejor.
+- El campo `same_instance` indica si coinciden las identidades lógicas. Para una fila histórica sin huella lógica, solo se admite equivalencia si coinciden las huellas del archivo y las identidades lógicas conocidas son compatibles. Si la identidad de una corrida difiere de la base o está sin verificar, sus diferencias numéricas se devuelven como `null`.
 - Alguna corrida no tiene horario factible.
 - El presupuesto de cómputo difiere (`n`, `g`, `cutoff`, `timeout`, `stop_at_cutoff` o `backend`).
 

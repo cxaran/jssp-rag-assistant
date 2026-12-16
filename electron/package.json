@@ -6,39 +6,12 @@
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win nsis"
+    "dist:win": "node bundle-gateway.cjs && electron-builder --config builder.cjs --win nsis",
+    "pack:win": "node bundle-gateway.cjs && electron-builder --config builder.cjs --win dir"
   },
   "devDependencies": {
     "electron": "^36.2.0",
-    "electron-builder": "^26.0.12"
-  },
-  "build": {
-    "appId": "mx.residencias.jssp-kmga-assistant",
-    "productName": "JSSP KM-GA Assistant",
-    "directories": {
-      "output": "../release"
-    },
-    "files": [
-      "main.cjs",
-      "preload.cjs",
-      "../gateway/dist/**/*",
-      "../packages/shared/dist/**/*",
-      "../web/dist/**/*",
-      "../samples/**/*",
-      "../data/instances/classical/**/*"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": ["x64"]
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "include": "installer.nsh"
-    }
+    "electron-builder": "^26.0.12",
+    "esbuild": "0.28.2"
   }
 }

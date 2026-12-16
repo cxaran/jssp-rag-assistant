@@ -45,7 +45,7 @@ test('buildCacheFriendlySystemPrompt mantiene prefijo estable con la instancia',
 });
 
 test('Gateway endpoints /api/health, /api/mcp/status y /api/instances funcionan sin estado', async () => {
-  const started = await startGatewayServer({ port: 0, host: '127.0.0.1' });
+  const started = await startGatewayServer({ port: 0, host: '127.0.0.1', initialMcpConfig: { transport: 'none' } });
   try {
     const healthRes = await fetch(`${started.url}/api/health`);
     assert.equal(healthRes.status, 200);
@@ -131,7 +131,10 @@ test('El prompt cita la procedencia del contexto recuperado', () => {
 test('McpRagService no recupera nada sin conexión y no rompe el chat', async () => {
   const rag = new McpRagService(new McpClientManager());
   const res = await rag.retrieveContext({ query: '¿qué es la mezcla D?', instance: null });
-  assert.deepEqual(res, { enabled: false, status: 'unavailable', snippets: [] });
+  assert.equal(res.status, 'unavailable');
+  assert.equal(res.enabled, false);
+  assert.deepEqual(res.snippets, []);
+  assert.ok(res.warnings?.length);
   assert.equal(rag.getHealth().enabled, false);
   assert.equal(catalogName('abz/abz5.txt'), 'abz5');
   assert.equal(catalogName('ft06.txt'), 'ft06');

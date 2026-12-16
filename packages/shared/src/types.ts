@@ -32,6 +32,8 @@ export interface JsspMetrics {
 }
 
 export interface JsspInstance {
+  /** Ruta relativa del catálogo. Se omite en instancias de archivo o texto pegado. */
+  catalogPath?: string;
   /** Nombre de archivo o identificador de la instancia */
   name: string;
   /** Número de trabajos (n) */
@@ -147,6 +149,7 @@ export interface RagRetrievedSnippet {
 }
 
 export interface RagContextBundle {
+  warnings?: string[];
   enabled: boolean;
   status: 'stub_round_1' | 'active' | 'unavailable';
   snippets: RagRetrievedSnippet[];

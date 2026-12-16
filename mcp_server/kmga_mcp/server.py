@@ -88,6 +88,12 @@ class StrictTool(Tool):
 def build_server(manager: RunManager, *, host: str = "127.0.0.1", port: int = 4000) -> FastMCP:
     defaults = manager.default_config()
 
+    def describe_instance(
+        instance: Annotated[str | None, Field(description="Nombre de catálogo o nombre del texto enviado.")] = None,
+        instance_text: Annotated[str | None, Field(description="Instancia JSSP en el formato de kmga_start_run.")] = None,
+    ) -> dict[str, Any]:
+        return manager.describe_instance(instance, instance_text)
+
     def start_run(
         instance: Annotated[str | None, Field(
             description="Nombre de la instancia en el catálogo clásico, por ejemplo ft06, la01, ta01 o dmu01. "
@@ -190,10 +196,12 @@ def build_server(manager: RunManager, *, host: str = "127.0.0.1", port: int = 40
         machine_limit: Annotated[int, Field(description="Máquinas por página, de 1 a 50.")] = 20,
         max_operations: Annotated[int, Field(
             description="Máximo de operaciones devueltas, de 1 a 2000.")] = MAX_SCHEDULE_OPERATIONS,
+        operation_offset: Annotated[int, Field(ge=0,
+            description="Desplazamiento dentro de la selección de máquinas y trabajo. Continúa con next_operation_offset.")] = 0,
     ) -> dict[str, Any]:
         return manager.result(run_handle, endpoint=endpoint, include_schedule=include_schedule, job_id=job_id,
                               machine_start=machine_start, machine_limit=machine_limit,
-                              max_operations=max_operations)
+                              max_operations=max_operations, operation_offset=operation_offset)
 
     def cancel_run(
         run_handle: Annotated[str, Field(description="Identificador devuelto por kmga_start_run.")],
@@ -203,6 +211,8 @@ def build_server(manager: RunManager, *, host: str = "127.0.0.1", port: int = 40
     def search_runs(
         instance: Annotated[str | None, Field(
             description="Nombre de la instancia, por ejemplo ft06. Sin él se buscan corridas de todas.")] = None,
+        logical_sha256: Annotated[str | None, Field(pattern="^[A-Fa-f0-9]{64}$",
+            description="Identidad canónica devuelta por kmga_describe_instance. Encuentra también alias y cargas equivalentes.")] = None,
         variant: Annotated[Literal["AGS-ORIG", "AGS-ORIG-KM", "AGS-OPU", "AGS-OPU-KM"] | None, Field(
             description="Limitar a una variante del algoritmo.")] = None,
         mix: Annotated[Literal["A", "B", "C", "D"] | None, Field(
@@ -220,7 +230,7 @@ def build_server(manager: RunManager, *, host: str = "127.0.0.1", port: int = 40
         limit: Annotated[int, Field(description="Máximo de corridas devueltas, de 1 a 50.")] = 10,
     ) -> dict[str, Any]:
         return manager.store.search(
-            instance=instance, variant=variant, mix=mix, min_jobs=min_jobs, max_jobs=max_jobs,
+            instance=instance, logical_sha256=logical_sha256, variant=variant, mix=mix, min_jobs=min_jobs, max_jobs=max_jobs,
             min_machines=min_machines, max_machines=max_machines, feasible_only=feasible_only,
             order_by=order_by, limit=limit)
 
@@ -243,6 +253,10 @@ def build_server(manager: RunManager, *, host: str = "127.0.0.1", port: int = 40
     shown = ("variant", "mix", "n", "g", "seed", "cutoff", "timeout", "backend", "crossover_percent",
              "tournament_size", "elite_count")
     tools = [
+        StrictTool.from_function(
+            describe_instance, name="kmga_describe_instance",
+            description="Describe una instancia con el lector del optimizador y obtiene su identidad lógica sin iniciar una corrida.",
+            annotations=ToolAnnotations(readOnlyHint=True)),
         StrictTool.from_function(
             start_run, name="kmga_start_run",
             description=(

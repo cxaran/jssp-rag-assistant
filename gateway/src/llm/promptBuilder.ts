@@ -6,6 +6,7 @@ import {
   type OperatorPreference,
   type RagContextBundle,
 } from '@jssp/shared';
+import { LAB_TOOLS, MUTATING_TOOLS } from '../mcp/labContext.js';
 
 /**
  * Prefijo estático de sistema.
@@ -26,7 +27,7 @@ REGLAS ESTRICTAS DE RESPUESTA:
 - Nunca inventes resultados de ejecuciones de KM-GA ni horarios/Cmax calculados por KM-GA si no fueron devueltos explícitamente por una herramienta MCP en esta conversación.
 - Cuando uses datos de la instancia cargada, apóyate estrictamente en las métricas deterministas y secuencias provistas en el bloque de contexto.
 - Si el operador describe una preferencia y el servidor MCP no está conectado, ayúdale a analizar la instancia cargada y sugiere una configuración concreta de parámetros KM-GA (usando prepare_kmga_config si conviene) explicando que se ejecutará cuando el servidor esté disponible.
-- Si el servidor MCP está conectado, utiliza sus herramientas cuando el usuario pida resolver o reparametrizar. Para una instancia del catálogo pasa en instance su nombre sin carpeta ni extensión (por ejemplo ft06). Para una instancia cargada por el usuario envía además su contenido en instance_text.
+- Usa las herramientas del turno de acuerdo con su modo de ejecución. El gateway vincula las llamadas con el contenido de la instancia seleccionada.
 - Si la corrida no ha terminado tras esperar, informa su avance y no anticipes el resultado.
 - Al dar resultados de una corrida, cita su run_handle. Al comparar corridas, usa kmga_compare_runs y transmite sus advertencias: dos corridas con semillas distintas no bastan para afirmar que una configuración es mejor.
 - Cuando uses contexto recuperado, cita su procedencia tal como aparece entre corchetes. Si el contexto y las herramientas no contienen la respuesta, dilo en vez de suponerla.`;
@@ -37,6 +38,7 @@ export interface PromptBuildInput {
   kmGaParams?: KmGaParams | null;
   mcpStatus: McpStatusResponse;
   ragContext: RagContextBundle;
+  reviewActions?: boolean;
 }
 
 /**
@@ -60,6 +62,9 @@ export function buildCacheFriendlySystemPrompt(input: PromptBuildInput): string 
 
   // Capa 3: Contexto dinámico (preferencias, parámetros sugeridos, estado MCP y RAG)
   const dynamicLines: string[] = ['=== ESTADO OPERATIVO DEL TURNO ==='];
+  dynamicLines.push(input.reviewActions
+    ? 'Modo revisión. Propón parámetros con prepare_kmga_config y presenta el botón Ejecutar del formulario al usuario. Solo ese botón inicia una corrida. Puedes consultar resultados. El usuario cancela desde el control de la corrida. Nunca declares que una propuesta fue ejecutada.'
+    : 'Modo de ejecución por chat. Si el usuario solicita resolver una instancia, puedes iniciar una corrida con la herramienta disponible.');
 
   if (input.preferences && input.preferences.length > 0) {
     dynamicLines.push('Preferencias activas del operador:');
@@ -80,9 +85,10 @@ export function buildCacheFriendlySystemPrompt(input: PromptBuildInput): string 
   }
 
   if (input.mcpStatus.connected) {
-    const toolNames = input.mcpStatus.tools.map((t) => t.name).join(', ') || 'ninguna';
+    const toolNames = input.mcpStatus.tools.map((t) => t.name).filter((name) =>
+      LAB_TOOLS.has(name) && (!input.reviewActions || !MUTATING_TOOLS.has(name))).join(', ') || 'ninguna';
     dynamicLines.push(
-      `Servidor MCP KM-GA: CONECTADO (${input.mcpStatus.transport} -> ${input.mcpStatus.target}). Herramientas disponibles: ${toolNames}.`,
+      `Servidor MCP KM-GA: CONECTADO (${input.mcpStatus.transport}). Herramientas disponibles: ${toolNames}.`,
     );
   } else {
     dynamicLines.push(
@@ -97,7 +103,7 @@ export function buildCacheFriendlySystemPrompt(input: PromptBuildInput): string 
         `- [${snippet.reference ?? snippet.source}] ${snippet.title}: ${snippet.content}`,
       );
     }
-  } else if (input.ragContext.enabled) {
+  } else if (input.ragContext.enabled && !input.ragContext.warnings?.length) {
     dynamicLines.push(
       'Contexto recuperado por RAG: ningún fragmento pertinente para esta consulta y ninguna corrida registrada de la instancia activa.',
     );
@@ -105,6 +111,7 @@ export function buildCacheFriendlySystemPrompt(input: PromptBuildInput): string 
     dynamicLines.push('Contexto recuperado por RAG: no disponible en este turno.');
   }
 
+  for (const warning of input.ragContext.warnings ?? []) dynamicLines.push(`Aviso de recuperación: ${warning}`);
   sections.push(dynamicLines.join('\n'));
   return sections.join('\n\n');
 }

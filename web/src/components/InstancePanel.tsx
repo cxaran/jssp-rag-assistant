@@ -13,6 +13,7 @@ import { parseJsspInstance, type JsspInstance } from '@jssp/shared';
 import type { SampleInstanceItem } from '../services/api';
 
 interface InstancePanelProps {
+  initialFilter?: string;
   instance: JsspInstance | null;
   samples: SampleInstanceItem[];
   onLoadInstance: (instance: JsspInstance) => void;
@@ -20,6 +21,7 @@ interface InstancePanelProps {
 }
 
 export const InstancePanel: React.FC<InstancePanelProps> = ({
+  initialFilter,
   instance,
   samples,
   onLoadInstance,
@@ -32,7 +34,7 @@ export const InstancePanel: React.FC<InstancePanelProps> = ({
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [jobFilter, setJobFilter] = useState('');
-  const [sampleFilter, setSampleFilter] = useState('');
+  const [sampleFilter, setSampleFilter] = useState(initialFilter ?? '');
   const [showRaw, setShowRaw] = useState(false);
 
   const handleParseRaw = (rawText: string, name: string) => {

@@ -20,6 +20,7 @@ import { buildCacheFriendlySystemPrompt } from '../llm/promptBuilder.js';
 import { KmGaParamsSchema, validateKmGaParams } from '../mcp/mcpContract.js';
 import type { McpClientManager } from '../mcp/mcpManager.js';
 import type { RagService } from '../rag/ragService.js';
+import { bindInstance, LabContext, LabError } from '../mcp/labContext.js';
 
 interface ChatRequestBody {
   messages: UIMessage[];
@@ -27,6 +28,8 @@ interface ChatRequestBody {
   preferences?: OperatorPreference[];
   kmGaParams?: KmGaParams | null;
   model?: string;
+  activeRunHandle?: string;
+  reviewActions?: boolean;
 }
 
 function extractTextFromUIMessage(msg?: UIMessage): string {
@@ -69,6 +72,10 @@ export function createChatRouter(deps: {
       }
 
       const config = deps.getConfig();
+      if ((body.reviewActions !== undefined && typeof body.reviewActions !== 'boolean') ||
+          (body.activeRunHandle != null && (typeof body.activeRunHandle !== 'string' || !/^[a-f0-9]{32}$/i.test(body.activeRunHandle)))) {
+        throw new LabError(400, 'El modo de revisión o el identificador de corrida no es válido.');
+      }
       const headerApiKey = req.header('x-gemini-api-key')?.trim();
       const apiKey = headerApiKey || config.defaultApiKey;
 
@@ -86,15 +93,17 @@ export function createChatRouter(deps: {
         .find((m) => m.role === 'user');
 
       // Recuperación previa a la generación: conocimiento e historial de la instancia activa
+      const instance = bindInstance(body.instance, config.samplesDir);
+      const lab = new LabContext(deps.mcpManager, instance);
       const ragContext = await deps.ragService.retrieveContext({
         query: extractTextFromUIMessage(lastUserMsg),
-        instance: body.instance ?? null,
+        instance, lab, activeRunHandle: body.activeRunHandle,
         preferences: body.preferences ?? [],
       });
 
       const mcpStatus = deps.mcpManager.getStatus();
       const systemPrompt = buildCacheFriendlySystemPrompt({
-        instance: body.instance ?? null,
+        instance, reviewActions: body.reviewActions,
         preferences: body.preferences ?? [],
         kmGaParams: body.kmGaParams ?? null,
         mcpStatus,
@@ -122,12 +131,14 @@ export function createChatRouter(deps: {
               errors,
               readyForMcp: valid,
               mcpConnected: mcpStatus.connected,
-              instanceName: body.instance?.name ?? null,
+              instanceName: instance?.name ?? null,
               params,
               rationale,
               note: !valid
                 ? 'La configuración no es admisible. Corrige los errores antes de proponerla.'
-                : mcpStatus.connected
+                : body.reviewActions
+                  ? 'Propuesta lista para revisar en el formulario. El botón Ejecutar inicia la corrida.'
+                  : mcpStatus.connected
                   ? 'Parámetros válidos. Para ejecutar, pásalos tal cual a kmga_start_run junto con instance.'
                   : 'Parámetros válidos. Se podrán ejecutar cuando el servidor MCP de KM-GA esté conectado.',
             };
@@ -135,7 +146,7 @@ export function createChatRouter(deps: {
         }),
       };
 
-      const mcpTools = deps.mcpManager.getAiSdkTools();
+      const mcpTools = deps.mcpManager.getAiSdkTools(lab, body.reviewActions);
       const tools: ToolSet = {
         ...localTools,
         ...mcpTools,
@@ -177,6 +188,7 @@ export function createChatRouter(deps: {
               cachedTokens: usage.inputTokenDetails?.cacheReadTokens ?? 0,
               mcpConnected: mcpStatus.connected,
               ragStatus: ragContext.status,
+              ragContext,
             };
           }
           return undefined;
@@ -189,7 +201,7 @@ export function createChatRouter(deps: {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (!res.headersSent) {
-        res.status(500).json({ error: message });
+        res.status(err instanceof LabError ? err.status : 500).json({ error: message });
       } else {
         res.end();
       }

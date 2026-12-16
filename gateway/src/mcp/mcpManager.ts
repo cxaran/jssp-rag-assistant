@@ -8,6 +8,20 @@ import type {
   McpToolInfo,
 } from '@jssp/shared';
 import { jsonSchema, tool, type ToolSet } from 'ai';
+import { LAB_TOOLS, MUTATING_TOOLS, type LabContext } from './labContext.js';
+
+// Local filesystem paths and credentials are not evidence for the browser or model.
+function publicToolField(key: string, value: unknown): unknown {
+  if (/^(directory|path|output_dir|runs_dir|api_key|authorization|token|password)$/i.test(key)) return undefined;
+  return value;
+}
+
+function cleanError(message: string): string {
+  return message.replace(/(?:https?|file):\/\/\S+/gi, '[destino]')
+    .replace(/(?:[A-Za-z]:[\\/]|\/(?:Users|home|tmp)\/)[^\r\n'"<>]+/g, '[ruta local]')
+    .replace(/(?:api[_-]?key|authorization|token|password)\s*[:=]\s*\S+/gi, '[dato privado]')
+    .slice(0, 500);
+}
 
 /**
  * Administra la conexión del Gateway con el servidor MCP de KM-GA.
@@ -23,6 +37,7 @@ export class McpClientManager {
   private client: Client | null = null;
   private config: McpConnectionConfig = { transport: 'none' };
   private tools: McpToolInfo[] = [];
+  private localConnection?: Promise<McpStatusResponse>;
   private lastError: string | null = null;
 
   constructor(initialConfig?: McpConnectionConfig) {
@@ -42,7 +57,18 @@ export class McpClientManager {
     }
   }
 
-  async connect(config: McpConnectionConfig): Promise<McpStatusResponse> {
+  async connectLocal(config: McpConnectionConfig): Promise<McpStatusResponse> {
+    if (this.client && this.config.command === config.command && this.config.transport === 'stdio'
+      && JSON.stringify(this.config.args) === JSON.stringify(config.args)) return this.getStatus();
+    const env: Record<string, string> = {};
+    for (const key of ['KMGA_LAB_ROOT', 'KMGA_RUNS_DIR', 'KMGA_CATALOG_DIR', 'KMGA_KNOWLEDGE_DIR', 'KMGA_EXECUTABLE']) {
+      if (process.env[key]) env[key] = process.env[key]!;
+    }
+    this.localConnection ??= this.connect(config, env).finally(() => { this.localConnection = undefined; });
+    return this.localConnection;
+  }
+
+  async connect(config: McpConnectionConfig, localEnv?: Record<string, string>): Promise<McpStatusResponse> {
     await this.disconnect();
     this.config = config;
     this.lastError = null;
@@ -76,6 +102,7 @@ export class McpClientManager {
         const transport = new StdioClientTransport({
           command: config.command,
           args: config.args ?? [],
+          env: localEnv,
         });
         await client.connect(transport);
       }
@@ -120,17 +147,18 @@ export class McpClientManager {
   }
 
   getStatus(): McpStatusResponse {
-    const target =
-      this.config.transport === 'stdio'
-        ? [this.config.command, ...(this.config.args ?? [])].filter(Boolean).join(' ')
-        : this.config.serverUrl ?? null;
+    let target: string | null = null;
+    if (this.config.transport === 'stdio') target = 'Proceso local';
+    else if (this.config.serverUrl) {
+      try { target = new URL(this.config.serverUrl).origin; } catch { /* Invalid or incomplete config */ }
+    }
 
     return {
       connected: this.client !== null,
       transport: this.config.transport,
       target: target || null,
       tools: this.tools,
-      lastError: this.lastError,
+      lastError: this.lastError ? cleanError(this.lastError) : null,
     };
   }
 
@@ -146,30 +174,40 @@ export class McpClientManager {
     if (!this.client) {
       throw new Error('No hay conexión con el servidor MCP.');
     }
-    const result = await this.client.callTool({ name, arguments: args });
+    let result;
+    try {
+      result = await this.client.callTool({ name, arguments: args });
+    } catch {
+      throw new Error('Falló la comunicación con el servidor MCP.');
+    }
     const content = Array.isArray(result.content) ? result.content : [];
     const text = content
       .filter((part): part is { type: 'text'; text: string } => part?.type === 'text')
       .map((part) => part.text)
       .join('');
     if (result.isError) {
-      throw new Error(text || `La herramienta ${name} respondió con error.`);
+      throw new Error(cleanError(text) || `La herramienta ${name} respondió con error.`);
     }
-    return JSON.parse(text) as T;
+    try {
+      const data = text ? JSON.parse(text) : result.structuredContent;
+      return JSON.parse(JSON.stringify(data, publicToolField)) as T;
+    } catch {
+      throw new Error('El servidor MCP devolvió una respuesta que no es JSON válido.');
+    }
   }
 
   /**
    * Expone todas las tools descubiertas del servidor MCP en formato Vercel AI SDK ToolSet.
    */
-  getAiSdkTools(): ToolSet {
+  getAiSdkTools(lab: LabContext, reviewActions = false): ToolSet {
     if (!this.client || this.tools.length === 0) {
       return {};
     }
 
-    const activeClient = this.client;
     const toolSet: ToolSet = {};
 
     for (const mcpTool of this.tools) {
+      if (!LAB_TOOLS.has(mcpTool.name) || (reviewActions && MUTATING_TOOLS.has(mcpTool.name))) continue;
       const schema =
         mcpTool.inputSchema && typeof mcpTool.inputSchema === 'object'
           ? mcpTool.inputSchema
@@ -180,11 +218,7 @@ export class McpClientManager {
           mcpTool.description || `Herramienta MCP remota: ${mcpTool.name}`,
         inputSchema: jsonSchema(schema),
         execute: async (args) => {
-          const result = await activeClient.callTool({
-            name: mcpTool.name,
-            arguments: (args as Record<string, unknown>) ?? {},
-          });
-          return result;
+          return lab.call(mcpTool.name, (args as Record<string, unknown>) ?? {});
         },
       });
     }
